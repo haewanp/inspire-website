@@ -172,6 +172,19 @@ function SiteHeader({
   setOpenIndex,
   showHero = false,
 }: HeaderProps) {
+  React.useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, [mobileOpen, setMobileOpen]);
   return (
     <header
       className={`relative bg-[#0C63AB] text-[#FFFDF6] ${
@@ -205,7 +218,8 @@ function SiteHeader({
             type="button"
             onClick={() => setMobileOpen(true)}
             className="rounded-full border border-white/20 p-3 lg:hidden"
-            aria-label="Open mobile menu"
+            aria-label="메뉴 열기"
+            aria-expanded={mobileOpen}
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -328,14 +342,14 @@ function SiteHeader({
       </div>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 lg:hidden">
-          <div className="absolute right-0 top-0 h-full w-[85%] max-w-sm bg-[#FFFDF6] p-6 text-[#12304F] shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/40 lg:hidden" onClick={() => setMobileOpen(false)}>
+          <div onClick={(event) => event.stopPropagation()} className="absolute right-0 top-0 h-[100dvh] w-[90%] max-w-sm overflow-y-auto overscroll-contain bg-[#FFFDF6] p-6 text-[#12304F] shadow-xl">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium">Menu</p>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-full p-2 text-[#25486B] transition hover:bg-[#E9E38A]/40"
+                className="min-h-11 min-w-11 rounded-full p-2 text-[#25486B] transition hover:bg-[#E9E38A]/40"
                 aria-label="Close mobile menu"
               >
                 <X className="h-5 w-5" />
@@ -348,7 +362,7 @@ function SiteHeader({
                   <button
                     type="button"
                     onClick={() => setOpenIndex(openIndex === idx ? null : idx)}
-                    className="flex w-full items-center justify-between text-left text-base font-medium"
+                    className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-base font-medium"
                   >
                     {section.title}
                     <ChevronDown className={`h-4 w-4 transition ${openIndex === idx ? "rotate-180" : ""}`} />
@@ -365,7 +379,7 @@ function SiteHeader({
                             onClick={() => {
                               if (itemTarget) navigateTo(itemTarget.route, itemTarget.section ?? null);
                             }}
-                            className="block w-full rounded-md px-3 py-2 text-left text-sm text-[#4A6787] transition hover:bg-[#E9E38A]/40"
+                            className="block min-h-11 w-full rounded-md px-3 py-3 text-left text-sm text-[#4A6787] transition hover:bg-[#E9E38A]/40"
                           >
                             {item}
                           </button>
@@ -398,7 +412,7 @@ function SiteFooter() {
       <div className="mx-auto grid max-w-7xl gap-10 px-6 py-12 lg:grid-cols-[1fr_1fr] lg:px-10">
         <div>
           <p className="text-xs uppercase tracking-[0.35em] text-[#5E7C9D]">Inspire Ministry</p>
-          <h4 className="mt-4 text-2xl font-light">Inspire One Soul with The Word</h4>
+          <h4 className="mt-4 text-2xl font-light">Inspire a Soul with the Word Inspire all Church with a Soul</h4>
           <p className="mt-4 max-w-xl leading-7 text-[#4A6787]">
             인스파이어(inspire)는 하나님의 말씀을 통해 한 영혼을 일깨우고(inspire), 그를 통해 모든 교회를 격려하여(inspire) 건강하게 세우는 말씀사역단체입니다.
           </p>
@@ -433,7 +447,7 @@ function PageHero({ eyebrow, title, description, image, imageAlt }: HeroPageProp
       <div className="absolute inset-0 opacity-35">
         <img src={image} alt={imageAlt} className="h-full w-full object-cover" />
       </div>
-      <div className="relative mx-auto max-w-5xl px-6 py-20 text-center lg:py-28">
+      <div className="relative mx-auto max-w-5xl px-5 py-12 sm:px-6 sm:py-20 text-center lg:py-28">
         <p className="text-sm uppercase tracking-[0.35em] text-white/70">{eyebrow}</p>
         <h1 className="mt-6 text-3xl font-light leading-tight md:text-5xl lg:text-6xl">{title}</h1>
         <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-white/85 md:text-lg">{description}</p>
@@ -451,7 +465,7 @@ function SectionTabs({ items, activeSection, onSelect }: SectionTabsProps) {
             key={item.key}
             type="button"
             onClick={() => onSelect(item.key)}
-            className={`text-sm font-medium transition ${
+            className={`min-h-11 px-2 py-2 text-sm font-medium transition ${
               activeSection === item.key ? "text-[#0C63AB]" : "text-[#4A6787]"
             }`}
           >
@@ -465,11 +479,11 @@ function SectionTabs({ items, activeSection, onSelect }: SectionTabsProps) {
 
 function SplitSection({ id, sectionRef, eyebrow, title, body, note, image, imageAlt }: SplitSectionProps) {
   return (
-    <section ref={sectionRef} id={id} className="mx-auto max-w-7xl px-8 py-16 lg:px-16 lg:py-24">
+    <section ref={sectionRef} id={id} className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16 lg:px-16 lg:py-24">
       <div className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
         <div className="max-w-lg">
           <p className="text-sm uppercase tracking-[0.25em] text-[#0C63AB]">{eyebrow}</p>
-          <h2 className="mt-5 text-4xl font-light leading-tight lg:text-5xl">{title}</h2>
+          <h2 className="mt-5 text-3xl font-light leading-tight sm:text-4xl lg:text-5xl">{title}</h2>
           <p className="mt-6 text-base leading-relaxed text-[#4A6787] lg:text-lg">{body}</p>
           {note && <p className="mt-4 text-xs leading-relaxed text-[#4A6787] lg:text-sm">{note}</p>}
         </div>
@@ -550,7 +564,7 @@ function AboutPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
           onSelect={scrollToSection}
         />
 
-        <section ref={registerRef("vision-mission")} id="vision-mission" className="mx-auto max-w-4xl px-6 py-20 text-center">
+        <section ref={registerRef("vision-mission")} id="vision-mission" className="mx-auto max-w-4xl px-5 py-12 sm:px-6 sm:py-20 text-center">
           <p className="text-sm uppercase tracking-[0.3em] text-[#0C63AB]">Vision & Mission</p>
           <h2 className="mt-6 text-3xl font-light leading-tight md:text-4xl lg:text-5xl">
             Inspire All with The Word!
@@ -583,7 +597,7 @@ function AboutPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
           imageAlt="대표 소개"
         />
 
-        <section aria-label="대표 경력 및 학력" className="mx-auto max-w-7xl px-8 pb-16 lg:px-16 lg:pb-24">
+        <section aria-label="대표 경력 및 학력" className="mx-auto max-w-7xl px-5 pb-12 sm:px-8 sm:pb-16 lg:px-16 lg:pb-24">
           <div className="grid gap-10 border-t border-[#7FA7C9]/45 pt-10 md:grid-cols-2 md:gap-12">
             <div>
               <h4 className="text-lg font-medium">경력 및 사역</h4>
@@ -604,7 +618,7 @@ function AboutPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
           </div>
         </section>
 
-        <section ref={registerRef("faq")} id="faq" className="mx-auto max-w-6xl px-6 py-20">
+        <section ref={registerRef("faq")} id="faq" className="mx-auto max-w-6xl px-5 py-12 sm:px-6 sm:py-20">
           <div className="max-w-3xl">
             <p className="text-sm uppercase tracking-[0.3em] text-[#0C63AB]">FAQ</p>
             <h2 className="mt-4 text-3xl font-light md:text-4xl">자주 묻는 질문</h2>
@@ -779,7 +793,7 @@ function ForAllChurchPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
         <section ref={registerRef("mission-support")}>
           <SplitSection
             id="mission-support"
-            eyebrow="Youth Community"
+            eyebrow="Support Ministry"
             title={
               <>
                 청년목회자, 청년선교사를 위한
@@ -826,11 +840,11 @@ function JoinUsPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
           onSelect={scrollToSection}
         />
 
-        <section ref={registerRef("support")} id="support" className="mx-auto max-w-7xl px-8 py-16 lg:px-16 lg:py-24">
+        <section ref={registerRef("support")} id="support" className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16 lg:px-16 lg:py-24">
           <div className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
             <div className="max-w-lg">
               <p className="text-sm uppercase tracking-[0.25em] text-[#0C63AB]">Support</p>
-              <h2 className="mt-5 text-4xl font-light leading-tight lg:text-5xl">한 영혼과 교회를 세우는 후원</h2>
+              <h2 className="mt-5 text-3xl font-light leading-tight sm:text-4xl lg:text-5xl">한 영혼과 교회를 세우는 후원</h2>
               <p className="mt-6 text-base leading-relaxed text-[#4A6787] lg:text-lg">
                 후원은 인스파이어의 예배, 제자훈련, 교회 지원 사역이 지속되도록 돕는 가장 실제적인 동참입니다.
                 정기후원과 일시후원을 통해 사역의 필요를 함께 감당할 수 있습니다.
@@ -997,7 +1011,7 @@ export default function ChurchHomepageMockup() {
       <SiteHeader {...headerProps} showHero />
 
       <main>
-        <section className="mx-auto max-w-7xl px-6 py-20 lg:px-10">
+        <section className="mx-auto max-w-7xl px-5 py-12 sm:px-6 sm:py-20 lg:px-10">
           <div className="grid gap-10 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <p className="text-sm font-medium uppercase tracking-[0.3em] text-[#0C63AB]">Ministry</p>
@@ -1033,14 +1047,14 @@ export default function ChurchHomepageMockup() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-7xl px-6 py-20 lg:px-10">
+        <section className="mx-auto max-w-7xl px-5 py-12 sm:px-6 sm:py-20 lg:px-10">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <p className="text-sm font-medium uppercase tracking-[0.3em] text-[#0C63AB]">Story / Notice</p>
               <h3 className="mt-4 text-3xl font-light lg:text-5xl">사역 소식과 이야기</h3>
             </div>
 
-            <div className="hidden items-center gap-3 md:flex">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => scrollStories("left")}
@@ -1063,12 +1077,12 @@ export default function ChurchHomepageMockup() {
           <div className="mt-12">
             <div
               ref={storyCarouselRef}
-              className="flex gap-6 overflow-x-auto pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden scroll-smooth"
+              className="-mt-3 flex snap-x snap-mandatory gap-4 sm:gap-6 overflow-x-auto pt-3 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden scroll-smooth"
             >
               {stories.map((post) => (
                 <article
                   key={post.id}
-                  className="min-w-[280px] max-w-[280px] overflow-hidden rounded-[2rem] border border-[#7FA7C9]/35 bg-[#FFFDF6] transition hover:-translate-y-1 hover:shadow-sm"
+                  className="w-[82vw] max-w-[280px] shrink-0 snap-start overflow-hidden rounded-[2rem] border border-[#7FA7C9]/35 bg-[#FFFDF6] transition hover:-translate-y-1 hover:shadow-sm"
                 >
                   <img src={post.image} alt={post.caption} className="h-48 w-full object-cover" />
                   <div className="p-6">
