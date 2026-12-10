@@ -21,7 +21,7 @@ type StoryItem = {
   caption: string;
 };
 
-type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school";
+type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin";
 
 type SectionKey =
   | "vision-mission"
@@ -898,6 +898,80 @@ function JoinUsPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
   );
 }
 
+type BoardKey = "notices" | "newsletter" | "bulletin";
+type BoardPost = { id: string; title: string; date: string; body: string };
+// Add published posts to the matching board, with ISO YYYY-MM-DD dates.
+const boardPosts: Record<BoardKey, BoardPost[]> = { notices: [], newsletter: [], bulletin: [] };
+const boardTitles: Record<BoardKey, string> = {
+  notices: "공지사항", newsletter: "인스파이어 뉴스레터", bulletin: "서울말씀집회 주보",
+};
+
+function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
+  const [query, setQuery] = React.useState("");
+  const [page, setPage] = React.useState(1);
+  const [selected, setSelected] = React.useState<BoardPost | null>(null);
+  const posts = [...boardPosts[board]].sort((a, b) => b.date.localeCompare(a.date))
+    .filter(post => `${post.title} ${post.body}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const pages = Math.max(1, Math.ceil(posts.length / 10));
+  const currentPage = Math.min(page, pages);
+  return (
+    <div className="min-h-screen bg-[#FFFDF6] text-[#12304F]">
+      <SiteHeader {...headerProps} showHero={false} />
+      <section className="bg-[#0C63AB] px-5 py-14 text-center text-[#FFFDF6] md:py-20">
+        <p className="text-sm tracking-[0.3em] text-white/70">NOTICE</p>
+        <h1 className="mt-4 text-3xl font-light md:text-5xl">{boardTitles[board]}</h1>
+      </section>
+      <nav aria-label="게시판 선택" className="flex flex-wrap justify-center gap-2 border-b border-[#7FA7C9]/35 px-4 py-4 sm:gap-6">
+        {(Object.keys(boardTitles) as BoardKey[]).map(key => (
+          <button key={key} type="button" aria-current={key === board ? "page" : undefined}
+            onClick={() => headerProps.navigateTo(key)}
+            className={`min-h-11 px-3 py-2 text-sm ${key === board ? "font-semibold text-[#0C63AB]" : "text-[#4A6787]"}`}>
+            {boardTitles[key]}
+          </button>
+        ))}
+      </nav>
+      <main className="mx-auto min-h-[45vh] max-w-5xl px-5 py-12 md:py-16">
+        {selected ? (
+          <article>
+            <h2 className="break-words text-2xl font-medium">{selected.title}</h2>
+            <time className="mt-3 block text-sm text-[#4A6787]" dateTime={selected.date}>{selected.date}</time>
+            <div className="my-8 whitespace-pre-wrap break-words border-y border-[#7FA7C9]/35 py-8 leading-8">{selected.body}</div>
+            <button type="button" className="min-h-11 rounded-lg border border-[#7FA7C9] px-6 py-3" onClick={() => setSelected(null)}>목록으로</button>
+          </article>
+        ) : (
+          <>
+            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <p className="text-sm text-[#4A6787]" aria-live="polite">총 {posts.length}개의 게시물</p>
+              <label className="block w-full sm:max-w-xs">
+                <span className="sr-only">게시물 검색</span>
+                <input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }}
+                  placeholder="제목 또는 내용 검색" className="min-h-11 w-full rounded-lg border border-[#7FA7C9]/50 bg-transparent px-4 py-3 text-base" />
+              </label>
+            </div>
+            <div className="border-t-2 border-[#12304F]">
+              {posts.length === 0 ? (
+                <p role="status" className="border-b border-[#7FA7C9]/35 py-20 text-center text-[#4A6787]">{query.trim() ? "검색 결과가 없습니다." : "등록된 게시물이 없습니다."}</p>
+              ) : posts.slice((currentPage - 1) * 10, currentPage * 10).map(post => (
+                <button key={post.id} type="button" onClick={() => setSelected(post)}
+                  className="flex w-full flex-col gap-2 border-b border-[#7FA7C9]/35 px-2 py-5 text-left transition hover:bg-[#7FA7C9]/10 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="min-w-0 break-words font-medium">{post.title}</span>
+                  <time dateTime={post.date} className="shrink-0 text-sm text-[#4A6787]">{post.date}</time>
+                </button>
+              ))}
+            </div>
+            {pages > 1 && <nav aria-label="게시판 페이지" className="mt-8 flex items-center justify-center gap-4">
+              <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="min-h-11 px-4 disabled:opacity-30">이전</button>
+              <span aria-live="polite">{currentPage} / {pages}</span>
+              <button type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="min-h-11 px-4 disabled:opacity-30">다음</button>
+            </nav>}
+          </>
+        )}
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
+
 const sectionRoutes: Record<Exclude<SectionKey, null>, RouteKey> = {
   "vision-mission": "about",
   representative: "about",
@@ -909,7 +983,7 @@ const sectionRoutes: Record<Exclude<SectionKey, null>, RouteKey> = {
   support: "join-us",
 };
 
-const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school"];
+const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school", "notices", "newsletter", "bulletin"];
 
 function getRouteFromHash(): RouteKey {
   if (typeof window === "undefined") return "home";
@@ -957,6 +1031,9 @@ export default function ChurchHomepageMockup() {
 
   const getMenuItemTarget = (sectionTitle: string, item: string): MenuTarget | null => {
     const map: Record<string, MenuTarget> = {
+      "Notice:공지사항": { route: "notices" },
+      "Notice:인스파이어 뉴스레터": { route: "newsletter" },
+      "Notice:서울말씀집회 주보": { route: "bulletin" },
       "for MUSIC:Inspire Worship": { route: "inspire-worship" },
       "for MUSIC:Infinite School": { route: "infinite-school" },
       "About:Vision & Mission": { route: "about", section: "vision-mission" },
@@ -1008,6 +1085,9 @@ export default function ChurchHomepageMockup() {
     };
   }, []);
 
+  if (route === "notices" || route === "newsletter" || route === "bulletin") {
+    return <BoardPage key={route} board={route} {...headerProps} />;
+  }
   if (route === "inspire-worship" || route === "infinite-school") {
     return (
       <div className="min-h-screen bg-[#FFFDF6] text-[#12304F]">
