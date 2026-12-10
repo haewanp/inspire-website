@@ -21,7 +21,7 @@ type StoryItem = {
   caption: string;
 };
 
-type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us";
+type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school";
 
 type SectionKey =
   | "vision-mission"
@@ -96,6 +96,11 @@ const menu: MenuSection[] = [
     items: ["청년공동체 제자훈련 지원", "청년사역자, 해외선교사 지원"],
   },
   {
+    title: "for MUSIC",
+    highlight: "",
+    items: ["Inspire Worship", "Infinite School"],
+  },
+  {
     title: "Join Us",
     highlight: "후원으로 사역에 동참하는 방법을 안내합니다.",
     items: ["후원하기"],
@@ -103,7 +108,7 @@ const menu: MenuSection[] = [
   {
     title: "Notice",
     highlight: "공지와 뉴스레터, 집회 자료 모음",
-    items: ["공지사항", "인스파이어 뉴스레터", "화요말씀집회 주보"],
+    items: ["공지사항", "인스파이어 뉴스레터", "서울말씀집회 주보"],
   },
 ];
 
@@ -422,9 +427,9 @@ function SiteFooter() {
           <div>
             <p className="text-sm font-medium text-[#12304F]">Contact</p>
             <ul className="mt-4 space-y-3 text-[#4A6787]">
-              <li>서울시 ○○구 ○○로 00</li>
-              <li>hello@inspireministry.kr</li>
-              <li>02-000-0000</li>
+              <li><a className="break-all hover:underline" href="mailto:inspire3927@gmail.com">inspire3927@gmail.com</a></li>
+              <li><a className="break-all hover:underline" href="https://www.youtube.com/@Inspire-worship" target="_blank" rel="noopener noreferrer">www.youtube.com/@Inspire-worship</a></li>
+              <li><a className="break-all hover:underline" href="https://www.instagram.com/inspire_worship_" target="_blank" rel="noopener noreferrer">instagram.com/inspire_worship_</a></li>
             </ul>
           </div>
           <div>
@@ -904,7 +909,7 @@ const sectionRoutes: Record<Exclude<SectionKey, null>, RouteKey> = {
   support: "join-us",
 };
 
-const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us"];
+const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school"];
 
 function getRouteFromHash(): RouteKey {
   if (typeof window === "undefined") return "home";
@@ -952,6 +957,8 @@ export default function ChurchHomepageMockup() {
 
   const getMenuItemTarget = (sectionTitle: string, item: string): MenuTarget | null => {
     const map: Record<string, MenuTarget> = {
+      "for MUSIC:Inspire Worship": { route: "inspire-worship" },
+      "for MUSIC:Infinite School": { route: "infinite-school" },
       "About:Vision & Mission": { route: "about", section: "vision-mission" },
       "About:대표 소개": { route: "about", section: "representative" },
       "About:FAQ": { route: "about", section: "faq" },
@@ -1000,6 +1007,16 @@ export default function ChurchHomepageMockup() {
       if (hoverTimeout.current) clearTimeout(hoverTimeout.current);
     };
   }, []);
+
+  if (route === "inspire-worship" || route === "infinite-school") {
+    return (
+      <div className="min-h-screen bg-[#FFFDF6] text-[#12304F]">
+        <SiteHeader {...headerProps} showHero={false} />
+        <main className="min-h-[60vh]" aria-label={route === "inspire-worship" ? "Inspire Worship" : "Infinite School"} />
+        <SiteFooter />
+      </div>
+    );
+  }
 
   if (route === "about") return <AboutPage {...headerProps} />;
   if (route === "for-one-soul") return <ForOneSoulPage {...headerProps} />;
