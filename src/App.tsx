@@ -1,3 +1,4 @@
+import { supabase } from './supabase'
 import './App.css'
 
 import React from "react";
@@ -899,73 +900,251 @@ function JoinUsPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
 }
 
 type BoardKey = "notices" | "newsletter" | "bulletin";
-type BoardPost = { id: string; title: string; date: string; body: string };
-// Add published posts to the matching board, with ISO YYYY-MM-DD dates.
-const boardPosts: Record<BoardKey, BoardPost[]> = { notices: [], newsletter: [], bulletin: [] };
+type BoardPost = {
+  id: string; board: BoardKey; title: string; date: string;
+  body: string; is_published: boolean;
+};
+type PostDraft = Omit<BoardPost, "id"> & { id?: string };
+const ADMIN_USER_ID = "f2e6eeed-4343-4567-aef5-79da9c2a7a89";
 const boardTitles: Record<BoardKey, string> = {
   notices: "공지사항", newsletter: "인스파이어 뉴스레터", bulletin: "서울말씀집회 주보",
 };
+const boardButton = "min-h-11 rounded-lg border border-[#7FA7C9]/50 px-4 py-2 text-sm transition hover:bg-[#7FA7C9]/10 disabled:opacity-40";
+const boardInput = "mt-2 block w-full rounded-lg border border-[#7FA7C9]/50 bg-white px-4 py-3 text-base";
 
 function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
+  const [userId, setUserId] = React.useState<string | null>(null);
+  const [authReady, setAuthReady] = React.useState(false);
+  const [loginOpen, setLoginOpen] = React.useState(false);
+  const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
   const [query, setQuery] = React.useState("");
+  const [search, setSearch] = React.useState("");
   const [page, setPage] = React.useState(1);
+  const [revision, setRevision] = React.useState(0);
+  const [result, setResult] = React.useState<{ key: string; posts: BoardPost[]; total: number } | null>(null);
+  const [loadError, setLoadError] = React.useState<{ key: string; message: string } | null>(null);
   const [selected, setSelected] = React.useState<BoardPost | null>(null);
-  const posts = [...boardPosts[board]].sort((a, b) => b.date.localeCompare(a.date))
-    .filter(post => `${post.title} ${post.body}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const pages = Math.max(1, Math.ceil(posts.length / 10));
-  const currentPage = Math.min(page, pages);
+  const [draft, setDraft] = React.useState<PostDraft | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const busyRef = React.useRef(false);
+  const [message, setMessage] = React.useState("");
+  const [actionError, setActionError] = React.useState("");
+  const isAdmin = userId === ADMIN_USER_ID;
+  const requestKey = JSON.stringify([board, userId, search, page, revision]);
+  const currentResult = result?.key === requestKey ? result : null;
+  const currentError = loadError?.key === requestKey ? loadError.message : "";
+  const loading = !authReady || (!currentResult && !currentError);
+  const pages = Math.max(1, Math.ceil((currentResult?.total ?? 0) / 10));
+
+  React.useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id ?? null);
+      setAuthReady(true);
+      if (session?.user.id !== ADMIN_USER_ID) {
+        setDraft(null);
+        setSelected(null);
+        setResult(null);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => { setSearch(query.trim()); setPage(1); }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  React.useEffect(() => {
+    if (!authReady) return;
+    let active = true;
+    const controller = new AbortController();
+    async function loadPosts() {
+      try {
+        let request = supabase.from("board_posts")
+          .select("id, board, title, date, body, is_published", { count: "exact" })
+          .eq("board", board);
+        if (!isAdmin) request = request.eq("is_published", true);
+        if (search) {
+          const pattern = JSON.stringify(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
+          request = request.or(`title.ilike.${pattern},body.ilike.${pattern}`);
+        }
+        const { data, count, error } = await request
+          .order("date", { ascending: false }).order("id", { ascending: false })
+          .range((page - 1) * 10, page * 10 - 1).abortSignal(controller.signal);
+        if (!active) return;
+        if (error) throw error;
+        const lastPage = Math.max(1, Math.ceil((count ?? 0) / 10));
+        if (page > lastPage) { setPage(lastPage); return; }
+        setResult({ key: requestKey, posts: (data ?? []) as BoardPost[], total: count ?? 0 });
+      } catch {
+        if (active) setLoadError({ key: requestKey, message: "게시물을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." });
+      }
+    }
+    void loadPosts();
+    return () => { active = false; controller.abort(); };
+  }, [authReady, board, isAdmin, page, requestKey, search]);
+
+  React.useEffect(() => {
+    if (!draft) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [draft]);
+
+  async function runAction(action: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true); setActionError(""); setMessage("");
+    try { await action(); }
+    catch (error) {
+      setActionError(error instanceof Error ? error.message : "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
+    } finally { busyRef.current = false; setBusy(false); }
+  }
+
+  function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw new Error("로그인하지 못했습니다. 이메일과 비밀번호를 확인해 주세요.");
+      setPassword("");
+      if (data.user.id !== ADMIN_USER_ID) {
+        await supabase.auth.signOut({ scope: "local" });
+        throw new Error("이 계정에는 관리자 권한이 없습니다.");
+      }
+      setLoginOpen(false); setSelected(null); setPage(1);
+      setMessage("관리자로 로그인했습니다.");
+    });
+  }
+
+  function savePost(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || !isAdmin) return;
+    const editing = draft;
+    if (!editing.title.trim()) { setActionError("제목을 입력해 주세요."); return; }
+    void runAction(async () => {
+      const payload = { board, title: editing.title.trim(), date: editing.date,
+        body: editing.body, is_published: editing.is_published };
+      const request = editing.id
+        ? supabase.from("board_posts").update(payload).eq("id", editing.id).eq("board", board)
+        : supabase.from("board_posts").insert(payload);
+      const { data, error } = await request.select("id").single();
+      if (error || !data) throw new Error("저장하지 못했습니다. 로그인 상태와 관리자 권한을 확인해 주세요. 입력한 내용은 유지됩니다.");
+      setDraft(null); setSelected(null); setPage(1); setRevision(value => value + 1);
+      setMessage(editing.is_published ? "게시글을 공개 저장했습니다." : "게시글을 비공개로 저장했습니다.");
+    });
+  }
+
+  function deletePost(post: BoardPost) {
+    if (!isAdmin || !window.confirm(`“${post.title}” 게시글을 삭제할까요? 삭제하면 복구할 수 없습니다.`)) return;
+    void runAction(async () => {
+      const { data, error } = await supabase.from("board_posts").delete()
+        .eq("id", post.id).eq("board", board).select("id").single();
+      if (error || !data) throw new Error("삭제하지 못했습니다. 로그인 상태와 관리자 권한을 확인해 주세요.");
+      setSelected(null); setRevision(value => value + 1); setMessage("게시글을 삭제했습니다.");
+    });
+  }
+
+  const guardedHeaderProps = { ...headerProps, navigateTo: (route: RouteKey, section?: SectionKey) => {
+    if (busy) return;
+    if (draft && !window.confirm("작성 중인 내용을 버리고 이동할까요?")) return;
+    headerProps.navigateTo(route, section);
+  }};
+
   return (
     <div className="min-h-screen bg-[#FFFDF6] text-[#12304F]">
-      <SiteHeader {...headerProps} showHero={false} />
+      <SiteHeader {...guardedHeaderProps} showHero={false} />
       <section className="bg-[#0C63AB] px-5 py-14 text-center text-[#FFFDF6] md:py-20">
         <p className="text-sm tracking-[0.3em] text-white/70">NOTICE</p>
         <h1 className="mt-4 text-3xl font-light md:text-5xl">{boardTitles[board]}</h1>
       </section>
       <nav aria-label="게시판 선택" className="flex flex-wrap justify-center gap-2 border-b border-[#7FA7C9]/35 px-4 py-4 sm:gap-6">
         {(Object.keys(boardTitles) as BoardKey[]).map(key => (
-          <button key={key} type="button" aria-current={key === board ? "page" : undefined}
-            onClick={() => headerProps.navigateTo(key)}
+          <button key={key} type="button" disabled={busy} aria-current={key === board ? "page" : undefined}
+            onClick={() => { if (key !== board) guardedHeaderProps.navigateTo(key); }}
             className={`min-h-11 px-3 py-2 text-sm ${key === board ? "font-semibold text-[#0C63AB]" : "text-[#4A6787]"}`}>
             {boardTitles[key]}
           </button>
         ))}
       </nav>
       <main className="mx-auto min-h-[45vh] max-w-5xl px-5 py-12 md:py-16">
-        {selected ? (
-          <article>
-            <h2 className="break-words text-2xl font-medium">{selected.title}</h2>
-            <time className="mt-3 block text-sm text-[#4A6787]" dateTime={selected.date}>{selected.date}</time>
-            <div className="my-8 whitespace-pre-wrap break-words border-y border-[#7FA7C9]/35 py-8 leading-8">{selected.body}</div>
-            <button type="button" className="min-h-11 rounded-lg border border-[#7FA7C9] px-6 py-3" onClick={() => setSelected(null)}>목록으로</button>
-          </article>
-        ) : (
-          <>
-            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <p className="text-sm text-[#4A6787]" aria-live="polite">총 {posts.length}개의 게시물</p>
-              <label className="block w-full sm:max-w-xs">
-                <span className="sr-only">게시물 검색</span>
-                <input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }}
-                  placeholder="제목 또는 내용 검색" className="min-h-11 w-full rounded-lg border border-[#7FA7C9]/50 bg-transparent px-4 py-3 text-base" />
-              </label>
+        <div className="mb-6 flex flex-wrap items-center justify-end gap-3">
+          {authReady && (isAdmin ? <>
+            <span className="text-sm text-[#4A6787]">관리자 모드</span>
+            <button type="button" className={boardButton} disabled={busy || !!draft} onClick={() => {
+              const now = new Date();
+              const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+              setDraft({ board, title: "", date, body: "", is_published: false });
+              setSelected(null); setMessage(""); setActionError("");
+            }}>글쓰기</button>
+            <button type="button" className={boardButton} disabled={busy} onClick={() => {
+              if (draft && !window.confirm("작성 중인 내용을 버리고 로그아웃할까요?")) return;
+              void runAction(async () => {
+                const { error } = await supabase.auth.signOut({ scope: "local" });
+                if (error) throw new Error("로그아웃하지 못했습니다. 다시 시도해 주세요.");
+                setDraft(null); setSelected(null); setResult(null); setUserId(null);
+                setMessage("로그아웃했습니다.");
+              });
+            }}>로그아웃</button>
+          </> : <button type="button" className={boardButton} disabled={busy}
+            onClick={() => { setLoginOpen(value => !value); setPassword(""); setActionError(""); }}>관리자 로그인</button>)}
+        </div>
+        {message && <p role="status" className="mb-6 rounded-lg bg-[#F7F4D6] p-4">{message}</p>}
+        {actionError && <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-red-800">{actionError}</p>}
+        {loginOpen && !isAdmin && <form onSubmit={login} className="mb-8 rounded-xl border border-[#7FA7C9]/35 p-5 sm:p-8">
+          <h2 className="text-xl font-medium">관리자 로그인</h2>
+          <fieldset disabled={busy} className="mt-5 space-y-4">
+            <label className="block">이메일<input className={boardInput} type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></label>
+            <label className="block">비밀번호<input className={boardInput} type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
+            <button className={boardButton} type="submit">{busy ? "로그인 중…" : "로그인"}</button>
+          </fieldset>
+        </form>}
+        {draft && isAdmin ? <form onSubmit={savePost} className="rounded-xl border border-[#7FA7C9]/35 p-5 sm:p-8">
+          <h2 className="text-2xl font-medium">{draft.id ? "게시글 수정" : "새 게시글"}</h2>
+          <fieldset disabled={busy} className="mt-6 space-y-5">
+            <label className="block">제목<input className={boardInput} required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
+            <label className="block">날짜<input className={boardInput} type="date" required value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label>
+            <label className="block">내용<textarea className={boardInput} rows={12} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
+            <label className="flex items-center gap-3"><input type="checkbox" checked={draft.is_published} onChange={e => setDraft({ ...draft, is_published: e.target.checked })} />공개하기 — 체크하면 방문자에게 표시됩니다.</label>
+            <div className="flex flex-wrap gap-3">
+              <button className={boardButton} type="submit">{busy ? "저장 중…" : "저장"}</button>
+              <button className={boardButton} type="button" onClick={() => { if (window.confirm("작성 중인 내용을 버릴까요?")) { setDraft(null); setActionError(""); } }}>취소</button>
             </div>
-            <div className="border-t-2 border-[#12304F]">
-              {posts.length === 0 ? (
-                <p role="status" className="border-b border-[#7FA7C9]/35 py-20 text-center text-[#4A6787]">{query.trim() ? "검색 결과가 없습니다." : "등록된 게시물이 없습니다."}</p>
-              ) : posts.slice((currentPage - 1) * 10, currentPage * 10).map(post => (
-                <button key={post.id} type="button" onClick={() => setSelected(post)}
-                  className="flex w-full flex-col gap-2 border-b border-[#7FA7C9]/35 px-2 py-5 text-left transition hover:bg-[#7FA7C9]/10 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="min-w-0 break-words font-medium">{post.title}</span>
-                  <time dateTime={post.date} className="shrink-0 text-sm text-[#4A6787]">{post.date}</time>
-                </button>
-              ))}
-            </div>
-            {pages > 1 && <nav aria-label="게시판 페이지" className="mt-8 flex items-center justify-center gap-4">
-              <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="min-h-11 px-4 disabled:opacity-30">이전</button>
-              <span aria-live="polite">{currentPage} / {pages}</span>
-              <button type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="min-h-11 px-4 disabled:opacity-30">다음</button>
-            </nav>}
-          </>
-        )}
+          </fieldset>
+        </form> : selected && (selected.is_published || isAdmin) ? <article>
+          <h2 className="break-words text-2xl font-medium">{selected.title}</h2>
+          <time className="mt-3 block text-sm text-[#4A6787]" dateTime={selected.date}>{selected.date}{!selected.is_published && " · 비공개"}</time>
+          <div className="my-8 whitespace-pre-wrap break-words border-y border-[#7FA7C9]/35 py-8 leading-8">{selected.body}</div>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className={boardButton} disabled={busy} onClick={() => setSelected(null)}>목록으로</button>
+            {isAdmin && <>
+              <button type="button" className={boardButton} disabled={busy} onClick={() => { setDraft({ ...selected }); setActionError(""); setMessage(""); }}>수정</button>
+              <button type="button" className={boardButton} disabled={busy} onClick={() => deletePost(selected)}>삭제</button>
+            </>}
+          </div>
+        </article> : <>
+          <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <p className="text-sm text-[#4A6787]" aria-live="polite">{currentResult ? `총 ${currentResult.total}개의 게시물` : ""}</p>
+            <label className="block w-full sm:max-w-xs"><span className="sr-only">게시물 검색</span>
+              <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목 또는 내용 검색" className={boardInput} />
+            </label>
+          </div>
+          <div className="border-t-2 border-[#12304F]" aria-busy={loading}>
+            {loading ? <p role="status" className="py-16 text-center">게시물을 불러오는 중입니다…</p>
+              : currentError ? <div role="alert" className="space-y-4 py-16 text-center"><p>{currentError}</p><button type="button" className={boardButton} onClick={() => setRevision(value => value + 1)}>다시 시도</button></div>
+              : currentResult?.posts.length === 0 ? <p role="status" className="py-20 text-center text-[#4A6787]">{search ? "검색 결과가 없습니다." : "등록된 게시물이 없습니다."}</p>
+              : currentResult?.posts.map(post => <button key={post.id} type="button" onClick={() => { setSelected(post); setMessage(""); }}
+                className="flex w-full flex-col gap-2 border-b border-[#7FA7C9]/35 px-2 py-5 text-left transition hover:bg-[#7FA7C9]/10 sm:flex-row sm:items-center sm:justify-between">
+                <span className="min-w-0 break-words font-medium">{post.title}{!post.is_published && <span className="ml-2 text-xs text-[#4A6787]">비공개</span>}</span>
+                <time dateTime={post.date} className="shrink-0 text-sm text-[#4A6787]">{post.date}</time>
+              </button>)}
+          </div>
+          {currentResult && pages > 1 && <nav aria-label="게시판 페이지" className="mt-8 flex items-center justify-center gap-4">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(value => value - 1)} className={boardButton}>이전</button>
+            <span aria-live="polite">{page} / {pages}</span>
+            <button type="button" disabled={page >= pages} onClick={() => setPage(value => value + 1)} className={boardButton}>다음</button>
+          </nav>}
+        </>}
       </main>
       <SiteFooter />
     </div>
