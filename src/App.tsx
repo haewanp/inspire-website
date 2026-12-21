@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 import './App.css'
 
 import React from "react";
-import { ChevronDown, ChevronRight, Menu, Play, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Mail, Menu, Play, X } from "lucide-react";
 
 type MenuSection = {
   title: string;
@@ -22,7 +22,7 @@ type StoryItem = {
   caption: string;
 };
 
-type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin";
+type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin" | "admin";
 
 type SectionKey =
   | "vision-mission"
@@ -427,10 +427,26 @@ function SiteFooter() {
         <div className="grid gap-8 sm:grid-cols-2">
           <div>
             <p className="text-sm font-medium text-[#12304F]">Contact</p>
-            <ul className="mt-4 space-y-3 text-[#4A6787]">
-              <li><a className="break-all hover:underline" href="mailto:inspire3927@gmail.com">inspire3927@gmail.com</a></li>
-              <li><a className="break-all hover:underline" href="https://www.youtube.com/@Inspire-worship" target="_blank" rel="noopener noreferrer">www.youtube.com/@Inspire-worship</a></li>
-              <li><a className="break-all hover:underline" href="https://www.instagram.com/inspire_worship_" target="_blank" rel="noopener noreferrer">instagram.com/inspire_worship_</a></li>
+            <ul className="mt-4 flex flex-wrap items-center gap-3 text-[#4A6787]">
+              <li><a className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#7FA7C9]/40 transition hover:bg-[#0C63AB] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0C63AB]"
+                href="mailto:inspire3927@gmail.com" aria-label="이메일 보내기: inspire3927@gmail.com" title="이메일 보내기">
+                <Mail aria-hidden="true" className="h-5 w-5" />
+              </a></li>
+              <li><a className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#7FA7C9]/40 transition hover:bg-[#0C63AB] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0C63AB]"
+                href="https://www.youtube.com/@Inspire-worship" target="_blank" rel="noopener noreferrer" aria-label="인스파이어 유튜브 (새 창)" title="유튜브">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="h-5 w-5">
+                  <rect x="2" y="5" width="20" height="14" rx="4" />
+                  <path d="m10 9 5 3-5 3Z" fill="currentColor" stroke="none" />
+                </svg>
+              </a></li>
+              <li><a className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#7FA7C9]/40 transition hover:bg-[#0C63AB] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0C63AB]"
+                href="https://www.instagram.com/inspire_worship_" target="_blank" rel="noopener noreferrer" aria-label="인스파이어 인스타그램 (새 창)" title="인스타그램">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="h-5 w-5">
+                  <rect x="3" y="3" width="18" height="18" rx="5" />
+                  <circle cx="12" cy="12" r="4" />
+                  <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </a></li>
             </ul>
           </div>
           <div>
@@ -439,6 +455,7 @@ function SiteFooter() {
               <li><a href="#">개인정보처리방침</a></li>
               <li><a href="#">이용약관</a></li>
               <li><a href="#">후원 안내</a></li>
+              <li><a className="hover:underline" href="#admin">관리자 로그인</a></li>
             </ul>
           </div>
         </div>
@@ -903,6 +920,8 @@ type BoardKey = "notices" | "newsletter" | "bulletin";
 type BoardPost = {
   id: string; board: BoardKey; title: string; date: string;
   body: string; is_published: boolean;
+  attachment_path: string | null; attachment_name: string | null;
+  attachment_type: string | null; attachment_size: number | null;
 };
 type PostDraft = Omit<BoardPost, "id"> & { id?: string };
 const ADMIN_USER_ID = "f2e6eeed-4343-4567-aef5-79da9c2a7a89";
@@ -912,10 +931,91 @@ const boardTitles: Record<BoardKey, string> = {
 const boardButton = "min-h-11 rounded-lg border border-[#7FA7C9]/50 px-4 py-2 text-sm transition hover:bg-[#7FA7C9]/10 disabled:opacity-40";
 const boardInput = "mt-2 block w-full rounded-lg border border-[#7FA7C9]/50 bg-white px-4 py-3 text-base";
 
-function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
+const ATTACHMENT_BUCKET = "inspire-board-files";
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+async function inspectAttachment(file: File): Promise<{ mime: string; extension: string }> {
+  if (file.size === 0) throw new Error("빈 파일은 첨부할 수 없습니다.");
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new Error("첨부파일은 10MB 이하로 선택해 주세요.");
+  const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const starts = (...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
+  const text = new TextDecoder().decode(bytes);
+  if (starts(0xff, 0xd8, 0xff)) return { mime: "image/jpeg", extension: "jpg" };
+  if (starts(137, 80, 78, 71, 13, 10, 26, 10)) return { mime: "image/png", extension: "png" };
+  if (text.startsWith("GIF87a") || text.startsWith("GIF89a")) return { mime: "image/gif", extension: "gif" };
+  if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP") return { mime: "image/webp", extension: "webp" };
+  if (text.startsWith("%PDF-")) return { mime: "application/pdf", extension: "pdf" };
+  throw new Error("JPG, PNG, GIF, WebP 이미지 또는 PDF 파일을 선택해 주세요.");
+}
+
+function BoardAttachment({ post }: { post: BoardPost }) {
+  const [previewUrl, setPreviewUrl] = React.useState("");
+  const [previewError, setPreviewError] = React.useState("");
+  const [downloadError, setDownloadError] = React.useState("");
+  const [downloading, setDownloading] = React.useState(false);
+  const downloadBusy = React.useRef(false);
+  const [retry, setRetry] = React.useState(0);
+  const path = post.attachment_path;
+  const isImage = !!post.attachment_type?.startsWith("image/");
+
+  React.useEffect(() => {
+    if (!path || !isImage) return;
+    let active = true;
+    let objectUrl = "";
+    async function preview() {
+      try {
+        const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path!);
+        if (error || !data) throw new Error("이미지를 불러오지 못했습니다.");
+        if (!active) return;
+        objectUrl = URL.createObjectURL(data);
+        setPreviewUrl(objectUrl);
+      } catch {
+        if (active) setPreviewError("이미지를 불러오지 못했습니다. 다시 시도해 주세요.");
+      }
+    }
+    void preview();
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [path, isImage, retry]);
+
+  async function download() {
+    if (!path || downloadBusy.current) return;
+    downloadBusy.current = true;
+    setDownloading(true); setDownloadError("");
+    try {
+      const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path);
+      if (error || !data) throw new Error("다운로드하지 못했습니다. 글의 공개 여부나 로그인 상태를 확인해 주세요.");
+      const url = URL.createObjectURL(data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = Array.from(post.attachment_name || "첨부파일", char => char.charCodeAt(0) < 32 || char === "/" || char === "\\" ? "_" : char).join("");
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      setDownloadError("다운로드하지 못했습니다. 글의 공개 여부나 로그인 상태를 확인해 주세요.");
+    } finally { downloadBusy.current = false; setDownloading(false); }
+  }
+
+  if (!path) return null;
+  return <section aria-label="첨부파일" className="mb-8 space-y-4 rounded-xl border border-[#7FA7C9]/35 p-4 sm:p-6">
+    <h3 className="font-medium">첨부파일</h3>
+    {isImage && (previewUrl ? <img src={previewUrl} alt={post.attachment_name || "게시글 첨부 이미지"}
+      className="mx-auto block h-auto max-h-[80vh] max-w-full rounded-lg object-contain" />
+      : previewError ? <div role="alert" className="space-y-3"><p>{previewError}</p>
+        <button type="button" className={boardButton} onClick={() => { setPreviewError(""); setRetry(value => value + 1); }}>이미지 다시 불러오기</button></div>
+      : <p role="status">이미지를 불러오는 중입니다…</p>)}
+    <p className="break-all text-sm text-[#4A6787]">{post.attachment_name}
+      {post.attachment_size != null && ` · ${(post.attachment_size / 1024 / 1024).toFixed(2)} MB`}</p>
+    <button type="button" className={boardButton} disabled={downloading} onClick={() => void download()}>
+      {downloading ? "다운로드 중…" : post.attachment_type === "application/pdf" ? "PDF 다운로드" : "이미지 다운로드"}
+    </button>
+    {downloadError && <p role="alert" className="text-red-800">{downloadError}</p>}
+  </section>;
+}
+
+function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey; initialLoginOpen?: boolean }) {
   const [userId, setUserId] = React.useState<string | null>(null);
   const [authReady, setAuthReady] = React.useState(false);
-  const [loginOpen, setLoginOpen] = React.useState(false);
+  const [loginOpen, setLoginOpen] = React.useState(initialLoginOpen);
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [query, setQuery] = React.useState("");
@@ -926,6 +1026,9 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
   const [loadError, setLoadError] = React.useState<{ key: string; message: string } | null>(null);
   const [selected, setSelected] = React.useState<BoardPost | null>(null);
   const [draft, setDraft] = React.useState<PostDraft | null>(null);
+  const [attachmentFile, setAttachmentFile] = React.useState<File | null>(null);
+  const [removeAttachment, setRemoveAttachment] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
   const [message, setMessage] = React.useState("");
@@ -943,6 +1046,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
       setAuthReady(true);
       if (session?.user.id !== ADMIN_USER_ID) {
         setDraft(null);
+        setAttachmentFile(null); setRemoveAttachment(false);
         setSelected(null);
         setResult(null);
       }
@@ -962,7 +1066,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
     async function loadPosts() {
       try {
         let request = supabase.from("board_posts")
-          .select("id, board, title, date, body, is_published", { count: "exact" })
+          .select("id, board, title, date, body, is_published, attachment_path, attachment_name, attachment_type, attachment_size", { count: "exact" })
           .eq("board", board);
         if (!isAdmin) request = request.eq("is_published", true);
         if (search) {
@@ -1021,27 +1125,73 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
     event.preventDefault();
     if (!draft || !isAdmin) return;
     const editing = draft;
+    const file = attachmentFile;
     if (!editing.title.trim()) { setActionError("제목을 입력해 주세요."); return; }
     void runAction(async () => {
+      let attachment = {
+        attachment_path: removeAttachment ? null : editing.attachment_path,
+        attachment_name: removeAttachment ? null : editing.attachment_name,
+        attachment_type: removeAttachment ? null : editing.attachment_type,
+        attachment_size: removeAttachment ? null : editing.attachment_size,
+      };
+      if (file) {
+        const format = await inspectAttachment(file);
+        const newPath = `${board}/${crypto.randomUUID()}.${format.extension}`;
+        setUploading(true);
+        try {
+          const { error } = await supabase.storage.from(ATTACHMENT_BUCKET).upload(newPath, file, {
+            contentType: format.mime, cacheControl: "0", upsert: false,
+          });
+          if (error) throw new Error("첨부파일을 업로드하지 못했습니다. 저장소 설정과 관리자 권한을 확인해 주세요.");
+        } finally { setUploading(false); }
+        attachment = { attachment_path: newPath, attachment_name: file.name,
+          attachment_type: format.mime, attachment_size: file.size };
+      }
       const payload = { board, title: editing.title.trim(), date: editing.date,
-        body: editing.body, is_published: editing.is_published };
+        body: editing.body, is_published: editing.is_published, ...attachment };
       const request = editing.id
         ? supabase.from("board_posts").update(payload).eq("id", editing.id).eq("board", board)
         : supabase.from("board_posts").insert(payload);
-      const { data, error } = await request.select("id").single();
-      if (error || !data) throw new Error("저장하지 못했습니다. 로그인 상태와 관리자 권한을 확인해 주세요. 입력한 내용은 유지됩니다.");
-      setDraft(null); setSelected(null); setPage(1); setRevision(value => value + 1);
-      setMessage(editing.is_published ? "게시글을 공개 저장했습니다." : "게시글을 비공개로 저장했습니다.");
+      let failed: boolean;
+      try {
+        const { data, error } = await request.select("id").single();
+        failed = !!error || !data;
+      } catch { failed = true; }
+      if (failed) {
+        // A response can be lost after the database commits. Keep an uploaded file
+        // until its association is known, rather than deleting a possibly linked file.
+        throw new Error("저장 결과를 확인하지 못했습니다. 입력한 내용은 유지됩니다. 중복 저장을 피하려면 다른 탭에서 게시글 목록을 확인한 뒤 다시 시도해 주세요.");
+      }
+      setDraft(null); setAttachmentFile(null); setRemoveAttachment(false);
+      setSelected(null); setPage(1); setRevision(value => value + 1);
+      const savedMessage = editing.is_published ? "게시글을 공개 저장했습니다." : "게시글을 비공개로 저장했습니다.";
+      setMessage(savedMessage);
+      if (editing.attachment_path && editing.attachment_path !== attachment.attachment_path) {
+        try {
+          const { error } = await supabase.storage.from(ATTACHMENT_BUCKET).remove([editing.attachment_path]);
+          if (error) throw error;
+        } catch {
+          setMessage(`${savedMessage} 이전 첨부파일의 저장소 정리는 완료하지 못했습니다. 게시글에는 새 설정이 적용됐습니다.`);
+        }
+      }
     });
   }
 
   function deletePost(post: BoardPost) {
-    if (!isAdmin || !window.confirm(`“${post.title}” 게시글을 삭제할까요? 삭제하면 복구할 수 없습니다.`)) return;
+    if (!isAdmin || !window.confirm(`“${post.title}” 게시글과 첨부파일을 삭제할까요? 삭제하면 복구할 수 없습니다.`)) return;
     void runAction(async () => {
       const { data, error } = await supabase.from("board_posts").delete()
         .eq("id", post.id).eq("board", board).select("id").single();
-      if (error || !data) throw new Error("삭제하지 못했습니다. 로그인 상태와 관리자 권한을 확인해 주세요.");
+      if (error || !data) throw new Error("삭제 결과를 확인하지 못했습니다. 게시글 목록을 새로 확인해 주세요.");
       setSelected(null); setRevision(value => value + 1); setMessage("게시글을 삭제했습니다.");
+      if (post.attachment_path) {
+        try {
+          const { error: fileError } = await supabase.storage.from(ATTACHMENT_BUCKET).remove([post.attachment_path]);
+          if (fileError) throw fileError;
+        } catch {
+          setMessage("게시글은 삭제했습니다. 첨부파일의 저장소 정리는 완료하지 못했지만 방문자는 접근할 수 없습니다.");
+        }
+      }
     });
   }
 
@@ -1074,7 +1224,9 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
             <button type="button" className={boardButton} disabled={busy || !!draft} onClick={() => {
               const now = new Date();
               const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-              setDraft({ board, title: "", date, body: "", is_published: false });
+              setDraft({ board, title: "", date, body: "", is_published: false,
+                attachment_path: null, attachment_name: null, attachment_type: null, attachment_size: null });
+              setAttachmentFile(null); setRemoveAttachment(false);
               setSelected(null); setMessage(""); setActionError("");
             }}>글쓰기</button>
             <button type="button" className={boardButton} disabled={busy} onClick={() => {
@@ -1082,7 +1234,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
               void runAction(async () => {
                 const { error } = await supabase.auth.signOut({ scope: "local" });
                 if (error) throw new Error("로그아웃하지 못했습니다. 다시 시도해 주세요.");
-                setDraft(null); setSelected(null); setResult(null); setUserId(null);
+                setDraft(null); setAttachmentFile(null); setRemoveAttachment(false); setSelected(null); setResult(null); setUserId(null);
                 setMessage("로그아웃했습니다.");
               });
             }}>로그아웃</button>
@@ -1105,20 +1257,42 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
             <label className="block">제목<input className={boardInput} required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
             <label className="block">날짜<input className={boardInput} type="date" required value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label>
             <label className="block">내용<textarea className={boardInput} rows={12} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
+            <div className="space-y-3">
+              <label className="block">첨부파일
+                <input className={boardInput} type="file" accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,image/jpeg,image/png,image/gif,image/webp,application/pdf"
+                  onChange={event => {
+                    const file = event.target.files?.[0] ?? null;
+                    setActionError("");
+                    if (file && (file.size === 0 || file.size > MAX_ATTACHMENT_BYTES)) {
+                      event.target.value = ""; setAttachmentFile(null);
+                      setActionError("비어 있지 않은 10MB 이하 파일을 선택해 주세요."); return;
+                    }
+                    setAttachmentFile(file);
+                    if (file) setRemoveAttachment(false);
+                  }} />
+              </label>
+              <p className="text-sm text-[#4A6787]">게시글당 이미지 또는 PDF 1개 · 최대 10MB · 저장하면 적용됩니다.</p>
+              {attachmentFile ? <p className="break-all text-sm">선택한 파일: {attachmentFile.name}</p>
+                : draft.attachment_path && <p className="break-all text-sm">현재 파일: {draft.attachment_name}</p>}
+              {draft.attachment_path && !attachmentFile && <label className="flex items-center gap-3 text-sm">
+                <input type="checkbox" checked={removeAttachment} onChange={event => setRemoveAttachment(event.target.checked)} />기존 첨부파일 삭제
+              </label>}
+            </div>
             <label className="flex items-center gap-3"><input type="checkbox" checked={draft.is_published} onChange={e => setDraft({ ...draft, is_published: e.target.checked })} />공개하기 — 체크하면 방문자에게 표시됩니다.</label>
             <div className="flex flex-wrap gap-3">
-              <button className={boardButton} type="submit">{busy ? "저장 중…" : "저장"}</button>
-              <button className={boardButton} type="button" onClick={() => { if (window.confirm("작성 중인 내용을 버릴까요?")) { setDraft(null); setActionError(""); } }}>취소</button>
+              <button className={boardButton} type="submit">{uploading ? "파일 업로드 중…" : busy ? "저장 중…" : "저장"}</button>
+              <button className={boardButton} type="button" onClick={() => { if (window.confirm("작성 중인 내용을 버릴까요?")) { setDraft(null); setAttachmentFile(null); setRemoveAttachment(false); setActionError(""); } }}>취소</button>
             </div>
           </fieldset>
         </form> : selected && (selected.is_published || isAdmin) ? <article>
           <h2 className="break-words text-2xl font-medium">{selected.title}</h2>
           <time className="mt-3 block text-sm text-[#4A6787]" dateTime={selected.date}>{selected.date}{!selected.is_published && " · 비공개"}</time>
           <div className="my-8 whitespace-pre-wrap break-words border-y border-[#7FA7C9]/35 py-8 leading-8">{selected.body}</div>
+          <BoardAttachment key={`${selected.id}:${selected.attachment_path}:${userId}`} post={selected} />
           <div className="flex flex-wrap gap-3">
             <button type="button" className={boardButton} disabled={busy} onClick={() => setSelected(null)}>목록으로</button>
             {isAdmin && <>
-              <button type="button" className={boardButton} disabled={busy} onClick={() => { setDraft({ ...selected }); setActionError(""); setMessage(""); }}>수정</button>
+              <button type="button" className={boardButton} disabled={busy} onClick={() => { setDraft({ ...selected }); setAttachmentFile(null); setRemoveAttachment(false); setActionError(""); setMessage(""); }}>수정</button>
               <button type="button" className={boardButton} disabled={busy} onClick={() => deletePost(selected)}>삭제</button>
             </>}
           </div>
@@ -1162,7 +1336,7 @@ const sectionRoutes: Record<Exclude<SectionKey, null>, RouteKey> = {
   support: "join-us",
 };
 
-const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school", "notices", "newsletter", "bulletin"];
+const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school", "notices", "newsletter", "bulletin", "admin"];
 
 function getRouteFromHash(): RouteKey {
   if (typeof window === "undefined") return "home";
@@ -1264,6 +1438,9 @@ export default function ChurchHomepageMockup() {
     };
   }, []);
 
+  if (route === "admin") {
+    return <BoardPage key={route} board="notices" initialLoginOpen {...headerProps} />;
+  }
   if (route === "notices" || route === "newsletter" || route === "bulletin") {
     return <BoardPage key={route} board={route} {...headerProps} />;
   }
