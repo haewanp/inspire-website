@@ -22,7 +22,7 @@ type StoryItem = {
   caption: string;
 };
 
-type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin" | "admin";
+type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin";
 
 type SectionKey =
   | "vision-mission"
@@ -412,7 +412,147 @@ function SiteHeader({
   );
 }
 
+type AdminAuthValue = {
+  userId: string | null;
+  authReady: boolean;
+  authBusy: boolean;
+  authError: string;
+  authNotice: string;
+  openLogin: () => void;
+  logout: () => Promise<void>;
+  logoutGuardRef: React.RefObject<(() => boolean) | null>;
+};
+
+const AdminAuthContext = React.createContext<AdminAuthValue | null>(null);
+
+function useAdminAuth() {
+  const auth = React.useContext(AdminAuthContext);
+  if (!auth) throw new Error("관리자 로그인 컨텍스트가 없습니다.");
+  return auth;
+}
+
+function AdminAuthProvider({ children }: { children: React.ReactNode }) {
+  const [userId, setUserId] = React.useState<string | null>(null);
+  const [authReady, setAuthReady] = React.useState(false);
+  const [authBusy, setAuthBusy] = React.useState(false);
+  const busyRef = React.useRef(false);
+  const logoutGuardRef = React.useRef<(() => boolean) | null>(null);
+  const [loginOpen, setLoginOpen] = React.useState(false);
+  const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [loginError, setLoginError] = React.useState("");
+  const [authError, setAuthError] = React.useState("");
+  const [authNotice, setAuthNotice] = React.useState("");
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+
+  React.useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id ?? null);
+      setAuthReady(true);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  React.useEffect(() => {
+    if (!loginOpen) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector<HTMLInputElement>("#admin-email")?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [loginOpen]);
+
+  function closeLogin() {
+    if (busyRef.current) return;
+    setLoginOpen(false); setPassword(""); setLoginError("");
+  }
+
+  function openLogin() {
+    if (!authReady || busyRef.current) return;
+    setPassword(""); setLoginError(""); setAuthError(""); setAuthNotice("");
+    setLoginOpen(true);
+  }
+
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true; setAuthBusy(true); setLoginError("");
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error || !data.user) throw new Error("로그인하지 못했습니다. 이메일과 비밀번호를 확인해 주세요.");
+      if (data.user.id !== ADMIN_USER_ID) {
+        const { error: logoutError } = await supabase.auth.signOut({ scope: "local" });
+        if (logoutError) throw new Error("관리자 계정이 아닙니다. 창을 닫고 푸터에서 로그아웃한 뒤 다시 시도해 주세요.");
+        throw new Error("이 계정에는 관리자 권한이 없습니다.");
+      }
+      setUserId(data.user.id); setLoginOpen(false);
+      setAuthNotice("관리자로 로그인했습니다.");
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "로그인하지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setPassword(""); busyRef.current = false; setAuthBusy(false);
+    }
+  }
+
+  async function logout() {
+    if (busyRef.current || !authReady) return;
+    if (logoutGuardRef.current && !logoutGuardRef.current()) return;
+    busyRef.current = true; setAuthBusy(true); setAuthError(""); setAuthNotice("");
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+      setUserId(null); setPassword(""); setLoginOpen(false);
+      setAuthNotice("로그아웃했습니다.");
+    } catch {
+      setAuthError("로그아웃하지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      busyRef.current = false; setAuthBusy(false);
+    }
+  }
+
+  return <AdminAuthContext.Provider value={{ userId, authReady, authBusy, authError, authNotice, openLogin, logout, logoutGuardRef }}>
+    {children}
+    <dialog ref={dialogRef} aria-labelledby="admin-login-title" aria-describedby="admin-login-description"
+      className="m-auto max-h-[90dvh] w-[90vw] max-w-md overflow-y-auto rounded-2xl border-0 bg-[#FFFDF6] p-6 text-[#12304F] shadow-2xl backdrop:bg-black/50 sm:p-8"
+      onCancel={event => { event.preventDefault(); closeLogin(); }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeLogin();
+      }}>
+      <div className="flex items-center justify-between gap-4">
+        <h2 id="admin-login-title" className="text-2xl font-medium">관리자 로그인</h2>
+        <button type="button" onClick={closeLogin} disabled={authBusy} aria-label="로그인 창 닫기"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[#7FA7C9]/15 disabled:opacity-40">
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+      <p id="admin-login-description" className="mt-3 text-sm leading-6 text-[#4A6787]">인스파이어 게시글을 관리하는 계정으로 로그인해 주세요.</p>
+      {loginOpen && <form onSubmit={event => void login(event)} className="mt-6">
+        <fieldset disabled={authBusy} className="space-y-5">
+          <label className="block text-sm font-medium" htmlFor="admin-email">이메일
+            <input id="admin-email" className={boardInput} type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} />
+          </label>
+          <label className="block text-sm font-medium" htmlFor="admin-password">비밀번호
+            <input id="admin-password" className={boardInput} type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} />
+          </label>
+          {loginError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{loginError}</p>}
+          <button type="submit" className="min-h-12 w-full rounded-lg bg-[#0C63AB] px-5 py-3 font-medium text-white transition hover:bg-[#12304F] disabled:opacity-50">
+            {authBusy ? "로그인 중…" : "로그인"}
+          </button>
+        </fieldset>
+      </form>}
+    </dialog>
+  </AdminAuthContext.Provider>;
+}
+
 function SiteFooter() {
+  const { userId, authReady, authBusy, authError, authNotice, openLogin, logout } = useAdminAuth();
   return (
     <footer className="border-t border-[#7FA7C9]/35 bg-[#F7F4D6]">
       <div className="mx-auto grid max-w-7xl gap-10 px-6 py-12 lg:grid-cols-[1fr_1fr] lg:px-10">
@@ -455,7 +595,14 @@ function SiteFooter() {
               <li><a href="#">개인정보처리방침</a></li>
               <li><a href="#">이용약관</a></li>
               <li><a href="#">후원 안내</a></li>
-              <li><a className="hover:underline" href="#admin">관리자 로그인</a></li>
+              <li>
+                <button type="button" disabled={!authReady || authBusy} onClick={() => { if (userId) void logout(); else openLogin(); }}
+                  className="min-h-11 py-2 text-left hover:underline disabled:opacity-50">
+                  {authBusy ? "처리 중…" : userId ? "로그아웃" : "관리자 로그인"}
+                </button>
+                {authError && <p role="alert" className="mt-2 text-sm text-red-800">{authError}</p>}
+                {authNotice && <p role="status" className="mt-2 text-sm">{authNotice}</p>}
+              </li>
             </ul>
           </div>
         </div>
@@ -1012,12 +1159,8 @@ function BoardAttachment({ post }: { post: BoardPost }) {
   </section>;
 }
 
-function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey; initialLoginOpen?: boolean }) {
-  const [userId, setUserId] = React.useState<string | null>(null);
-  const [authReady, setAuthReady] = React.useState(false);
-  const [loginOpen, setLoginOpen] = React.useState(initialLoginOpen);
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
+function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
+  const { userId, authReady, logoutGuardRef } = useAdminAuth();
   const [query, setQuery] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [page, setPage] = React.useState(1);
@@ -1041,18 +1184,16 @@ function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<Hea
   const pages = Math.max(1, Math.ceil((currentResult?.total ?? 0) / 10));
 
   React.useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user.id ?? null);
-      setAuthReady(true);
-      if (session?.user.id !== ADMIN_USER_ID) {
-        setDraft(null);
-        setAttachmentFile(null); setRemoveAttachment(false);
-        setSelected(null);
-        setResult(null);
+    const guard = () => {
+      if (busyRef.current) {
+        window.alert("저장 또는 삭제가 완료된 뒤 로그아웃해 주세요.");
+        return false;
       }
-    });
-    return () => subscription.unsubscribe();
-  }, []);
+      return !draft || window.confirm("작성 중인 내용을 버리고 로그아웃할까요?");
+    };
+    logoutGuardRef.current = guard;
+    return () => { if (logoutGuardRef.current === guard) logoutGuardRef.current = null; };
+  }, [draft, logoutGuardRef]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => { setSearch(query.trim()); setPage(1); }, 300);
@@ -1104,21 +1245,6 @@ function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<Hea
     catch (error) {
       setActionError(error instanceof Error ? error.message : "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
     } finally { busyRef.current = false; setBusy(false); }
-  }
-
-  function login(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void runAction(async () => {
-      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (error) throw new Error("로그인하지 못했습니다. 이메일과 비밀번호를 확인해 주세요.");
-      setPassword("");
-      if (data.user.id !== ADMIN_USER_ID) {
-        await supabase.auth.signOut({ scope: "local" });
-        throw new Error("이 계정에는 관리자 권한이 없습니다.");
-      }
-      setLoginOpen(false); setSelected(null); setPage(1);
-      setMessage("관리자로 로그인했습니다.");
-    });
   }
 
   function savePost(event: React.FormEvent<HTMLFormElement>) {
@@ -1218,9 +1344,7 @@ function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<Hea
         ))}
       </nav>
       <main className="mx-auto min-h-[45vh] max-w-5xl px-5 py-12 md:py-16">
-        <div className="mb-6 flex flex-wrap items-center justify-end gap-3">
-          {authReady && (isAdmin ? <>
-            <span className="text-sm text-[#4A6787]">관리자 모드</span>
+        {authReady && isAdmin && <div className="mb-6 flex flex-wrap items-center justify-end gap-3">
             <button type="button" className={boardButton} disabled={busy || !!draft} onClick={() => {
               const now = new Date();
               const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -1229,28 +1353,9 @@ function BoardPage({ board, initialLoginOpen = false, ...headerProps }: Omit<Hea
               setAttachmentFile(null); setRemoveAttachment(false);
               setSelected(null); setMessage(""); setActionError("");
             }}>글쓰기</button>
-            <button type="button" className={boardButton} disabled={busy} onClick={() => {
-              if (draft && !window.confirm("작성 중인 내용을 버리고 로그아웃할까요?")) return;
-              void runAction(async () => {
-                const { error } = await supabase.auth.signOut({ scope: "local" });
-                if (error) throw new Error("로그아웃하지 못했습니다. 다시 시도해 주세요.");
-                setDraft(null); setAttachmentFile(null); setRemoveAttachment(false); setSelected(null); setResult(null); setUserId(null);
-                setMessage("로그아웃했습니다.");
-              });
-            }}>로그아웃</button>
-          </> : <button type="button" className={boardButton} disabled={busy}
-            onClick={() => { setLoginOpen(value => !value); setPassword(""); setActionError(""); }}>관리자 로그인</button>)}
-        </div>
+        </div>}
         {message && <p role="status" className="mb-6 rounded-lg bg-[#F7F4D6] p-4">{message}</p>}
         {actionError && <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-red-800">{actionError}</p>}
-        {loginOpen && !isAdmin && <form onSubmit={login} className="mb-8 rounded-xl border border-[#7FA7C9]/35 p-5 sm:p-8">
-          <h2 className="text-xl font-medium">관리자 로그인</h2>
-          <fieldset disabled={busy} className="mt-5 space-y-4">
-            <label className="block">이메일<input className={boardInput} type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></label>
-            <label className="block">비밀번호<input className={boardInput} type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
-            <button className={boardButton} type="submit">{busy ? "로그인 중…" : "로그인"}</button>
-          </fieldset>
-        </form>}
         {draft && isAdmin ? <form onSubmit={savePost} className="rounded-xl border border-[#7FA7C9]/35 p-5 sm:p-8">
           <h2 className="text-2xl font-medium">{draft.id ? "게시글 수정" : "새 게시글"}</h2>
           <fieldset disabled={busy} className="mt-6 space-y-5">
@@ -1336,7 +1441,7 @@ const sectionRoutes: Record<Exclude<SectionKey, null>, RouteKey> = {
   support: "join-us",
 };
 
-const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school", "notices", "newsletter", "bulletin", "admin"];
+const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join-us", "inspire-worship", "infinite-school", "notices", "newsletter", "bulletin"];
 
 function getRouteFromHash(): RouteKey {
   if (typeof window === "undefined") return "home";
@@ -1348,6 +1453,11 @@ function getRouteFromHash(): RouteKey {
 }
 
 export default function ChurchHomepageMockup() {
+  return <AdminAuthProvider><ChurchWebsite /></AdminAuthProvider>;
+}
+
+function ChurchWebsite() {
+  const { userId } = useAdminAuth();
   const [route, setRoute] = React.useState<RouteKey>(getRouteFromHash);
 
   React.useEffect(() => {
@@ -1438,11 +1548,8 @@ export default function ChurchHomepageMockup() {
     };
   }, []);
 
-  if (route === "admin") {
-    return <BoardPage key={route} board="notices" initialLoginOpen {...headerProps} />;
-  }
   if (route === "notices" || route === "newsletter" || route === "bulletin") {
-    return <BoardPage key={route} board={route} {...headerProps} />;
+    return <BoardPage key={`${route}:${userId ?? "visitor"}`} board={route} {...headerProps} />;
   }
   if (route === "inspire-worship" || route === "infinite-school") {
     return (
