@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 import './App.css'
 
 import React from "react";
-import { ChevronDown, ChevronRight, Mail, Menu, Play, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronLeft, Download, Minus, Plus, Mail, Menu, Play, X } from "lucide-react";
 
 type MenuSection = {
   title: string;
@@ -1095,8 +1095,151 @@ async function inspectAttachment(file: File): Promise<{ mime: string; extension:
   throw new Error("JPG, PNG, GIF, WebP 이미지 또는 PDF 파일을 선택해 주세요.");
 }
 
+// PDF.js is loaded only when a PDF attachment is opened.
+type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
+type PdfLoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
+type PdfRenderTask = import("pdfjs-dist").RenderTask;
+
+const attachmentAction = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-[#4A6787] transition hover:bg-[#7FA7C9]/10 hover:text-[#0C63AB] focus-visible:outline-2 focus-visible:outline-[#0C63AB] disabled:opacity-40";
+
+function BoardPdfPreview({ file, name }: { file: Blob; name: string }) {
+  const [pdf, setPdf] = React.useState<PdfDocument | null>(null);
+  const [page, setPage] = React.useState(1);
+  const [zoom, setZoom] = React.useState(100);
+  const [error, setError] = React.useState("");
+  const [renderError, setRenderError] = React.useState("");
+  const [rendering, setRendering] = React.useState(true);
+  const [retry, setRetry] = React.useState(0);
+  const [width, setWidth] = React.useState(0);
+  const [pageSize, setPageSize] = React.useState({ width: 0, height: 0 });
+  const viewportRef = React.useRef<HTMLDivElement>(null);
+  const canvasRef = React.useRef<HTMLCanvasElement>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    let loadingTask: PdfLoadingTask | undefined;
+    async function load() {
+      try {
+        const [pdfjs, worker] = await Promise.all([
+          import("pdfjs-dist"),
+          import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+        ]);
+        const data = new Uint8Array(await file.arrayBuffer());
+        if (!active) return;
+        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+        const assets = new URL(import.meta.env.BASE_URL + "pdfjs/", window.location.origin).href;
+        loadingTask = pdfjs.getDocument({
+          data, cMapUrl: assets + "cmaps/", cMapPacked: true,
+          standardFontDataUrl: assets + "standard_fonts/",
+          wasmUrl: assets + "wasm/", iccUrl: assets + "iccs/",
+          isEvalSupported: false, maxImageSize: 40_000_000,
+        });
+        const document = await loadingTask.promise;
+        if (active) setPdf(document);
+      } catch {
+        if (active) setError("PDF 미리보기를 불러오지 못했습니다. 다시 시도하거나 원본을 다운로드해 주세요.");
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+      if (loadingTask) void loadingTask.destroy().catch(() => {});
+    };
+  }, [file, retry]);
+
+  React.useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const measure = () => setWidth(Math.max(0, element.clientWidth - 24));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  React.useEffect(() => {
+    if (!pdf || !width) return;
+    let active = true;
+    let renderTask: PdfRenderTask | undefined;
+    async function render() {
+      try {
+        const pdfPage = await pdf!.getPage(page);
+        if (!active) return;
+        const base = pdfPage.getViewport({ scale: 1 });
+        const scale = Math.min(width, 760) / base.width * zoom / 100;
+        const display = pdfPage.getViewport({ scale });
+        const density = Math.min(window.devicePixelRatio || 1, 2,
+          Math.sqrt(12_000_000 / (display.width * display.height)),
+          4096 / Math.max(display.width, display.height));
+        const viewport = pdfPage.getViewport({ scale: scale * density });
+        // Render into an offscreen element, then copy completed pixels. Old renders
+        // cannot overwrite a newer page when the reader changes page or zoom.
+        const buffer = document.createElement("canvas");
+        buffer.width = Math.max(1, Math.floor(viewport.width));
+        buffer.height = Math.max(1, Math.floor(viewport.height));
+        renderTask = pdfPage.render({ canvas: buffer, viewport });
+        await renderTask.promise;
+        const canvas = canvasRef.current;
+        if (!active || !canvas) return;
+        canvas.width = buffer.width;
+        canvas.height = buffer.height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        context.drawImage(buffer, 0, 0);
+        setPageSize({ width: display.width, height: display.height });
+        setRendering(false);
+      } catch {
+        if (active) {
+          setRenderError("페이지를 표시하지 못했습니다. 원본을 다운로드해 확인해 주세요.");
+          setRendering(false);
+        }
+      }
+    }
+    void render();
+    return () => { active = false; renderTask?.cancel(); };
+  }, [pdf, page, zoom, width]);
+
+  function goToPage(next: number) {
+    if (!pdf || next < 1 || next > pdf.numPages || next === page) return;
+    setRendering(true); setRenderError(""); setPage(next);
+    viewportRef.current?.scrollTo({ top: 0, left: 0 });
+  }
+  function changeZoom(next: number) {
+    const value = Math.max(75, Math.min(200, next));
+    if (value === zoom) return;
+    setRendering(true); setRenderError(""); setZoom(value);
+  }
+
+  return <div aria-label="PDF 미리보기" className="min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#7FA7C9]/30 py-1">
+      <div className="flex items-center gap-1">
+        <button type="button" className={attachmentAction} aria-label="이전 페이지" disabled={!pdf || page <= 1} onClick={() => goToPage(page - 1)}><ChevronLeft size={18} /></button>
+        <span aria-live="polite" className="min-w-[4rem] text-center text-sm tabular-nums">{page} / {pdf?.numPages ?? "–"}</span>
+        <button type="button" className={attachmentAction} aria-label="다음 페이지" disabled={!pdf || page >= pdf.numPages} onClick={() => goToPage(page + 1)}><ChevronRight size={18} /></button>
+      </div>
+      <div className="flex items-center gap-1">
+        <button type="button" className={attachmentAction} aria-label="축소" disabled={!pdf || zoom <= 75} onClick={() => changeZoom(zoom - 25)}><Minus size={16} /></button>
+        <button type="button" className={attachmentAction + " tabular-nums"} title="100%로 맞추기" aria-label="원래 크기로 맞추기" disabled={!pdf || zoom === 100} onClick={() => changeZoom(100)}>{zoom}%</button>
+        <button type="button" className={attachmentAction} aria-label="확대" disabled={!pdf || zoom >= 200} onClick={() => changeZoom(zoom + 25)}><Plus size={16} /></button>
+      </div>
+    </div>
+    <div ref={viewportRef} tabIndex={0} aria-label="PDF 페이지 보기 및 스크롤" aria-busy={!error && rendering}
+      className="relative max-h-[72vh] min-h-40 overflow-auto bg-[#7FA7C9]/10 p-3 focus-visible:outline-2 focus-visible:outline-[#0C63AB] sm:max-h-[80vh]">
+      {error ? <div className="py-8 text-center text-sm" role="alert"><p>{error}</p>
+        <button type="button" className={attachmentAction} onClick={() => { setError(""); setPdf(null); setRendering(true); setRetry(n => n + 1); }}>다시 시도</button></div>
+        : renderError ? <p className="p-6 text-center text-sm" role="alert">{renderError}</p> : null}
+      {!error && !renderError && rendering && <p role="status" className="px-3 py-4 text-center text-sm text-[#4A6787]">PDF 페이지를 불러오는 중입니다…</p>}
+      <div hidden={!!error || !!renderError || !pageSize.width} className="w-max min-w-full">
+        <canvas ref={canvasRef} role="img" aria-label={name + " " + page + "페이지"}
+          className="mx-auto block max-w-none bg-white" style={{ width: pageSize.width, height: pageSize.height, visibility: rendering ? "hidden" : "visible" }} />
+      </div>
+    </div>
+  </div>;
+}
+
 function BoardAttachment({ post }: { post: BoardPost }) {
   const [previewUrl, setPreviewUrl] = React.useState("");
+  const [pdfFile, setPdfFile] = React.useState<Blob | null>(null);
   const [previewError, setPreviewError] = React.useState("");
   const [downloadError, setDownloadError] = React.useState("");
   const [downloading, setDownloading] = React.useState(false);
@@ -1104,25 +1247,29 @@ function BoardAttachment({ post }: { post: BoardPost }) {
   const [retry, setRetry] = React.useState(0);
   const path = post.attachment_path;
   const isImage = !!post.attachment_type?.startsWith("image/");
+  const isPdf = post.attachment_type === "application/pdf";
 
   React.useEffect(() => {
-    if (!path || !isImage) return;
+    if (!path || (!isImage && !isPdf)) return;
     let active = true;
     let objectUrl = "";
     async function preview() {
       try {
         const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path!);
-        if (error || !data) throw new Error("이미지를 불러오지 못했습니다.");
+        if (error || !data) throw new Error("첨부파일을 불러오지 못했습니다.");
         if (!active) return;
-        objectUrl = URL.createObjectURL(data);
-        setPreviewUrl(objectUrl);
+        if (isPdf) setPdfFile(data);
+        else {
+          objectUrl = URL.createObjectURL(data);
+          setPreviewUrl(objectUrl);
+        }
       } catch {
-        if (active) setPreviewError("이미지를 불러오지 못했습니다. 다시 시도해 주세요.");
+        if (active) setPreviewError("첨부파일을 불러오지 못했습니다. 다시 시도해 주세요.");
       }
     }
     void preview();
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [path, isImage, retry]);
+  }, [path, isImage, isPdf, retry]);
 
   async function download() {
     if (!path || downloadBusy.current) return;
@@ -1130,11 +1277,11 @@ function BoardAttachment({ post }: { post: BoardPost }) {
     setDownloading(true); setDownloadError("");
     try {
       const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path);
-      if (error || !data) throw new Error("다운로드하지 못했습니다. 글의 공개 여부나 로그인 상태를 확인해 주세요.");
+      if (error || !data) throw new Error("다운로드하지 못했습니다.");
       const url = URL.createObjectURL(data);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = Array.from(post.attachment_name || "첨부파일", char => char.charCodeAt(0) < 32 || char === "/" || char === "\\" ? "_" : char).join("");
+      anchor.download = Array.from(post.attachment_name || "첨부파일", char => char.charCodeAt(0) < 32 || char === "/" || char.charCodeAt(0) === 92 ? "_" : char).join("");
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {
@@ -1143,20 +1290,21 @@ function BoardAttachment({ post }: { post: BoardPost }) {
   }
 
   if (!path) return null;
-  return <section aria-label="첨부파일" className="mb-8 space-y-4 rounded-xl border border-[#7FA7C9]/35 p-4 sm:p-6">
-    <h3 className="font-medium">첨부파일</h3>
-    {isImage && (previewUrl ? <img src={previewUrl} alt={post.attachment_name || "게시글 첨부 이미지"}
-      className="mx-auto block h-auto max-h-[80vh] max-w-full rounded-lg object-contain" />
-      : previewError ? <div role="alert" className="space-y-3"><p>{previewError}</p>
-        <button type="button" className={boardButton} onClick={() => { setPreviewError(""); setRetry(value => value + 1); }}>이미지 다시 불러오기</button></div>
-      : <p role="status">이미지를 불러오는 중입니다…</p>)}
-    <p className="break-all text-sm text-[#4A6787]">{post.attachment_name}
-      {post.attachment_size != null && ` · ${(post.attachment_size / 1024 / 1024).toFixed(2)} MB`}</p>
-    <button type="button" className={boardButton} disabled={downloading} onClick={() => void download()}>
-      {downloading ? "다운로드 중…" : post.attachment_type === "application/pdf" ? "PDF 다운로드" : "이미지 다운로드"}
-    </button>
-    {downloadError && <p role="alert" className="text-red-800">{downloadError}</p>}
-  </section>;
+  return <div className="min-w-0 space-y-2">
+    {previewError ? <div role="alert" className="py-4 text-sm"><p>{previewError}</p>
+      <button type="button" className={attachmentAction} onClick={() => { setPreviewUrl(""); setPreviewError(""); setRetry(value => value + 1); }}>다시 불러오기</button></div>
+      : isImage ? previewUrl ? <img src={previewUrl} alt={post.attachment_name || "게시글 첨부 이미지"}
+        className="mx-auto block h-auto max-w-full" onError={() => setPreviewError("이미지를 표시하지 못했습니다. 다시 시도해 주세요.")} />
+        : <p role="status" className="text-sm text-[#4A6787]">이미지를 불러오는 중입니다…</p>
+      : isPdf ? pdfFile ? <BoardPdfPreview file={pdfFile} name={post.attachment_name || "첨부 PDF"} />
+        : <p role="status" className="text-sm text-[#4A6787]">PDF를 불러오는 중입니다…</p> : null}
+    <div className="flex justify-end">
+      <button type="button" title={post.attachment_name || "첨부파일 다운로드"} className={attachmentAction} disabled={downloading} onClick={() => void download()}>
+        <Download size={15} aria-hidden="true" />{downloading ? "다운로드 중…" : isPdf ? "PDF 다운로드" : isImage ? "이미지 다운로드" : "다운로드"}
+      </button>
+    </div>
+    {downloadError && <p role="alert" className="text-sm text-red-800">{downloadError}</p>}
+  </div>;
 }
 
 function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
@@ -1344,16 +1492,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
         ))}
       </nav>
       <main className="mx-auto min-h-[45vh] max-w-5xl px-5 py-12 md:py-16">
-        {authReady && isAdmin && <div className="mb-6 flex flex-wrap items-center justify-end gap-3">
-            <button type="button" className={boardButton} disabled={busy || !!draft} onClick={() => {
-              const now = new Date();
-              const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-              setDraft({ board, title: "", date, body: "", is_published: false,
-                attachment_path: null, attachment_name: null, attachment_type: null, attachment_size: null });
-              setAttachmentFile(null); setRemoveAttachment(false);
-              setSelected(null); setMessage(""); setActionError("");
-            }}>글쓰기</button>
-        </div>}
+
         {message && <p role="status" className="mb-6 rounded-lg bg-[#F7F4D6] p-4">{message}</p>}
         {actionError && <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-red-800">{actionError}</p>}
         {draft && isAdmin ? <form onSubmit={savePost} className="rounded-xl border border-[#7FA7C9]/35 p-5 sm:p-8">
@@ -1392,8 +1531,10 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
         </form> : selected && (selected.is_published || isAdmin) ? <article>
           <h2 className="break-words text-2xl font-medium">{selected.title}</h2>
           <time className="mt-3 block text-sm text-[#4A6787]" dateTime={selected.date}>{selected.date}{!selected.is_published && " · 비공개"}</time>
-          <div className="my-8 whitespace-pre-wrap break-words border-y border-[#7FA7C9]/35 py-8 leading-8">{selected.body}</div>
-          <BoardAttachment key={`${selected.id}:${selected.attachment_path}:${userId}`} post={selected} />
+          <div className="my-8 min-w-0 space-y-6 border-y border-[#7FA7C9]/35 py-8">
+            {selected.body.trim() && <div className="whitespace-pre-wrap break-words leading-8">{selected.body}</div>}
+            <BoardAttachment key={`${selected.id}:${selected.attachment_path}:${userId}`} post={selected} />
+          </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" className={boardButton} disabled={busy} onClick={() => setSelected(null)}>목록으로</button>
             {isAdmin && <>
@@ -1404,9 +1545,20 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
         </article> : <>
           <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <p className="text-sm text-[#4A6787]" aria-live="polite">{currentResult ? `총 ${currentResult.total}개의 게시물` : ""}</p>
-            <label className="block w-full sm:max-w-xs"><span className="sr-only">게시물 검색</span>
-              <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목 또는 내용 검색" className={boardInput} />
-            </label>
+            <div className="flex w-full items-end gap-2 sm:w-auto">
+              <label className="block min-w-0 flex-1 sm:w-72"><span className="sr-only">게시물 검색</span>
+                <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="제목 또는 내용 검색" className={boardInput} />
+              </label>
+              {authReady && isAdmin &&
+            <button type="button" className={boardButton + " h-[50px] shrink-0 whitespace-nowrap"} disabled={busy || !!draft} onClick={() => {
+              const now = new Date();
+              const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+              setDraft({ board, title: "", date, body: "", is_published: false,
+                attachment_path: null, attachment_name: null, attachment_type: null, attachment_size: null });
+              setAttachmentFile(null); setRemoveAttachment(false);
+              setSelected(null); setMessage(""); setActionError("");
+            }}>글쓰기</button>}
+            </div>
           </div>
           <div className="border-t-2 border-[#12304F]" aria-busy={loading}>
             {loading ? <p role="status" className="py-16 text-center">게시물을 불러오는 중입니다…</p>
