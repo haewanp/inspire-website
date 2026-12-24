@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "predev": "node copy-pdf-assets.mjs",
+    "prebuild": "node copy-pdf-assets.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.0.0",
@@ -15,7 +17,8 @@
     "lucide-react": "^1.11.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "tailwindcss": "^4.2.4"
+    "tailwindcss": "^4.2.4",
+    "pdfjs-dist": "5.6.205"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
