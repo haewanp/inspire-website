@@ -1,1 +1,20 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400&display=swap");
 @import "tailwindcss";
+
+/* Use only the regular Latin face, including in mixed Korean text. */
+body {
+  font-family: "Space Grotesk", var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-synthesis-weight: none;
+}
+
+header nav > div:first-child > button,
+header a:first-of-type,
+body [lang="en"] {
+  font-weight: 400;
+}
+
+@media (min-width: 64rem) {
+  header > .max-w-7xl {
+    padding-top: 2rem;
+  }
+}
