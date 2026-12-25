@@ -8,7 +8,6 @@ body {
 }
 
 header nav > div:first-child > button,
-header a:first-of-type,
 body [lang="en"] {
   font-weight: 400;
 }
