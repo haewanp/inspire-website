@@ -16,11 +16,6 @@ type MinistryItem = {
   text: string;
 };
 
-type StoryItem = {
-  id: number;
-  image: string;
-  caption: string;
-};
 
 type RouteKey = "home" | "about" | "for-one-soul" | "for-all-church" | "join-us" | "inspire-worship" | "infinite-school" | "notices" | "newsletter" | "bulletin";
 
@@ -131,38 +126,54 @@ const ministries: MinistryItem[] = [
   },
 ];
 
-const stories: StoryItem[] = [
-  {
-    id: 1,
-    image: "https://images.unsplash.com/photo-1519491050282-cf00c82424b4?auto=format&fit=crop&w=900&q=80",
-    caption: "화요말씀집회 현장",
-  },
-  {
-    id: 2,
-    image: "https://images.unsplash.com/photo-1504052434569-70ad5836ab65?auto=format&fit=crop&w=900&q=80",
-    caption: "말씀과 예배의 시간",
-  },
-  {
-    id: 3,
-    image: "https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=900&q=80",
-    caption: "청년들과의 나눔",
-  },
-  {
-    id: 4,
-    image: "https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&fit=crop&w=900&q=80",
-    caption: "제자훈련 스케치",
-  },
-  {
-    id: 5,
-    image: "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=900&q=80",
-    caption: "사역 현장 기록",
-  },
-  {
-    id: 6,
-    image: "https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=900&q=80",
-    caption: "예배 준비 모습",
-  },
-];
+type StoryItem = Pick<BoardPost, "id" | "board" | "title" | "date" | "attachment_type">;
+const storyCovers: Record<BoardKey, string[]> = {
+  "notices": [
+    "https://images.unsplash.com/photo-1519491050282-cf00c82424b4?auto=format&fit=crop&w=900&q=80",
+    "https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&fit=crop&w=900&q=80"
+  ],
+  "newsletter": [
+    "https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=900&q=80",
+    "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=900&q=80"
+  ],
+  "bulletin": [
+    "https://images.unsplash.com/photo-1504052434569-70ad5836ab65?auto=format&fit=crop&w=900&q=80",
+    "https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=900&q=80"
+  ]
+};
+
+function useLatestStories(enabled: boolean) {
+  const [stories, setStories] = React.useState<(StoryItem & { image: string })[] | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const [revision, retry] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    if (!enabled) { setStories(null); return; }
+    const controller = new AbortController();
+    setFailed(false);
+
+    const boards = Object.keys(boardTitles) as BoardKey[];
+    Promise.allSettled(boards.map(async board => {
+      const { data, error } = await supabase.from("board_posts")
+        .select("id, board, title, date, attachment_type")
+        .eq("board", board).eq("is_published", true)
+        .order("date", { ascending: false }).order("id", { ascending: false })
+        .limit(2).abortSignal(controller.signal);
+      if (error) throw error;
+      return ((data ?? []) as StoryItem[]).map((post, i) => ({ ...post, image: storyCovers[board][i] }));
+    })).then(results => {
+      if (controller.signal.aborted) return;
+      setFailed(results.some(result => result.status === "rejected"));
+      setStories(results.flatMap(result => result.status === "fulfilled" ? result.value : [])
+        .sort((a, b) => b.date.localeCompare(a.date)));
+    });
+    window.addEventListener("focus", retry);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", retry);
+    };
+  }, [enabled, revision]);
+  return { stories, failed, retry };
+}
 
 function SiteHeader({
   menu,
@@ -1718,6 +1729,7 @@ function ChurchWebsite() {
   const [hoveredIndex, setHoveredIndex] = React.useState<number | null>(null);
   const hoverTimeout = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const storyCarouselRef = React.useRef<HTMLDivElement | null>(null);
+  const { stories, failed, retry } = useLatestStories(route === "home");
 
   const navigateTo = (nextRoute: RouteKey, section: SectionKey = null) => {
     const targetSection = nextRoute === "home" ? null : section;
@@ -1879,25 +1891,35 @@ function ChurchWebsite() {
           </div>
 
           <div className="mt-12">
+            {failed && <p role="status" className="mb-5">일부 소식을 불러오지 못했습니다. <button type="button" className="underline" onClick={() => retry()}>다시 시도</button></p>}
             <div
               ref={storyCarouselRef}
               className="-mt-3 flex snap-x snap-mandatory gap-4 sm:gap-6 overflow-x-auto pt-3 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden scroll-smooth"
             >
-              {stories.map((post) => (
-                <article
-                  key={post.id}
-                  className="w-[82vw] max-w-[280px] shrink-0 snap-start overflow-hidden rounded-[2rem] border border-[#7FA7C9]/35 bg-[#FFFDF6] transition hover:-translate-y-1 hover:shadow-sm"
+              {!stories && <p role="status">소식을 불러오는 중입니다.</p>}
+              {stories?.length === 0 && !failed && <p>아직 등록된 소식이 없습니다.</p>}
+              {stories?.map(post => (
+                <a
+                  key={post.board + post.id}
+                  href={boardHash(post.board, { query: "", page: 1, postId: post.id })}
+                  onClick={event => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) requestAnimationFrame(() => window.scrollTo(0, 0));
+                  }}
+                  className="group flex w-[82vw] max-w-[280px] shrink-0 snap-start flex-col overflow-hidden rounded-[2rem] border border-[#7FA7C9]/35 bg-[#FFFDF6] transition hover:-translate-y-1 hover:shadow-sm"
                 >
-                  <img src={post.image} alt={post.caption} className="h-48 w-full object-cover" />
-                  <div className="p-6">
-                    <p className="text-sm text-[#5E7C9D]">Story</p>
-                    <h4 className="mt-3 text-lg font-light leading-snug">{post.caption}</h4>
-                    <a href="#" className="mt-4 inline-flex items-center gap-2 text-sm text-[#0C63AB]">
-                      자세히 보기
-                      <ChevronRight className="h-4 w-4" />
-                    </a>
+                  <img src={post.image} alt="" loading="lazy" className="h-48 w-full object-cover" />
+                  <div className="flex flex-1 flex-col p-6">
+                    <p className="text-sm text-[#0C63AB]">{boardTitles[post.board]}</p>
+                    <h4 className="mt-3 mb-5 line-clamp-3 break-words text-lg font-light leading-snug">{post.title}</h4>
+                    <div className="mt-auto flex items-center justify-between text-sm text-[#5E7C9D]">
+                      <time dateTime={post.date}>{post.date.replace(/-/g, ".")}</time>
+                      {post.attachment_type === "application/pdf" && <span>PDF</span>}
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-2 text-sm text-[#0C63AB]">
+                      자세히 보기 <ChevronRight className="h-4 w-4 transition group-hover:translate-x-1" />
+                    </span>
                   </div>
-                </article>
+                </a>
               ))}
             </div>
           </div>
