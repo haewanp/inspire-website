@@ -1307,15 +1307,55 @@ function BoardAttachment({ post }: { post: BoardPost }) {
   </div>;
 }
 
+type BoardLocation = { query: string; page: number; postId: string | null };
+function readBoardLocation(board: BoardKey): BoardLocation {
+  const [route, params = ""] = window.location.hash.slice(1).split("?", 2);
+  const values = new URLSearchParams(route === board ? params : "");
+  const page = Number(values.get("page") ?? "1");
+  return { query: values.get("q") ?? "", page: Number.isSafeInteger(page) && page > 0 && page <= Math.floor(Number.MAX_SAFE_INTEGER / 10) ? page : 1, postId: values.get("post") || null };
+}
+function boardHash(board: BoardKey, location: BoardLocation) {
+  const params = new URLSearchParams();
+  if (location.query) params.set("q", location.query);
+  if (location.page > 1) params.set("page", String(location.page));
+  if (location.postId) params.set("post", location.postId);
+  const suffix = params.toString();
+  return `#${board}${suffix ? `?${suffix}` : ""}`;
+}
+
 function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { board: BoardKey }) {
   const { userId, authReady, logoutGuardRef } = useAdminAuth();
-  const [query, setQuery] = React.useState("");
-  const [search, setSearch] = React.useState("");
-  const [page, setPage] = React.useState(1);
+  const [view, setView] = React.useState(() => readBoardLocation(board));
+  const viewRef = React.useRef(view);
+  const { query, page, postId } = view;
+  const [search, setSearch] = React.useState(() => query.trim());
+  function updateView(next: BoardLocation, mode: "push" | "replace" = "replace") {
+    const hash = boardHash(board, next);
+    if (hash !== window.location.hash) {
+      const url = `${window.location.pathname}${window.location.search}${hash}`;
+      if (mode === "push") window.history.pushState({ boardListHash: boardHash(board, { ...next, postId: null }) }, "", url);
+      else window.history.replaceState(null, "", url);
+    }
+    viewRef.current = next;
+    setView(next);
+  }
+  function setPage(next: number | ((value: number) => number)) {
+    const current = viewRef.current;
+    updateView({ ...current, page: typeof next === "function" ? next(current.page) : next });
+  }
+  function setQuery(next: string) {
+    updateView({ ...viewRef.current, query: next, page: 1 });
+  }
+  function returnToList(useBack = false) {
+    if (window.location.hash.slice(1).split("?", 1)[0] !== board) return;
+    const next = { ...viewRef.current, postId: null };
+    if (useBack && window.history.state?.boardListHash === boardHash(board, next)) window.history.back();
+    else updateView(next);
+  }
   const [revision, setRevision] = React.useState(0);
   const [result, setResult] = React.useState<{ key: string; posts: BoardPost[]; total: number } | null>(null);
   const [loadError, setLoadError] = React.useState<{ key: string; message: string } | null>(null);
-  const [selected, setSelected] = React.useState<BoardPost | null>(null);
+  const [detail, setDetail] = React.useState<{ key: string; post: BoardPost | null; error: string } | null>(null);
   const [draft, setDraft] = React.useState<PostDraft | null>(null);
   const [attachmentFile, setAttachmentFile] = React.useState<File | null>(null);
   const [removeAttachment, setRemoveAttachment] = React.useState(false);
@@ -1328,7 +1368,10 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
   const requestKey = JSON.stringify([board, userId, search, page, revision]);
   const currentResult = result?.key === requestKey ? result : null;
   const currentError = loadError?.key === requestKey ? loadError.message : "";
-  const loading = !authReady || (!currentResult && !currentError);
+  const loading = !authReady || query.trim() !== search || (!currentResult && !currentError);
+  const detailKey = JSON.stringify([board, userId, postId, revision]);
+  const currentDetail = detail?.key === detailKey ? detail : null;
+  const selected = postId ? currentDetail?.post ?? null : null;
   const pages = Math.max(1, Math.ceil((currentResult?.total ?? 0) / 10));
 
   React.useEffect(() => {
@@ -1344,12 +1387,56 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
   }, [draft, logoutGuardRef]);
 
   React.useEffect(() => {
-    const timer = window.setTimeout(() => { setSearch(query.trim()); setPage(1); }, 300);
+    const timer = window.setTimeout(() => setSearch(query.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [query]);
 
   React.useEffect(() => {
-    if (!authReady) return;
+    const syncView = () => {
+      if (window.location.hash.slice(1).split("?", 1)[0] !== board) return;
+      const next = readBoardLocation(board);
+      const previous = viewRef.current;
+      if (boardHash(board, next) === boardHash(board, previous)) return;
+      if (busyRef.current || (draft && !window.confirm("작성 중인 내용을 버리고 이동할까요?"))) {
+        window.history.pushState(null, "", boardHash(board, previous));
+        return;
+      }
+      if (draft) { setDraft(null); setAttachmentFile(null); setRemoveAttachment(false); }
+      setActionError(""); setMessage("");
+      viewRef.current = next;
+      setView(next);
+    };
+    window.addEventListener("popstate", syncView);
+    window.addEventListener("hashchange", syncView);
+    return () => {
+      window.removeEventListener("popstate", syncView);
+      window.removeEventListener("hashchange", syncView);
+    };
+  }, [board, draft]);
+
+  React.useEffect(() => {
+    if (!authReady || !postId) return;
+    let active = true;
+    const controller = new AbortController();
+    async function loadDetail() {
+      try {
+        let request = supabase.from("board_posts")
+          .select("id, board, title, date, body, is_published, attachment_path, attachment_name, attachment_type, attachment_size")
+          .eq("board", board).eq("id", postId!);
+        if (!isAdmin) request = request.eq("is_published", true);
+        const { data, error } = await request.abortSignal(controller.signal).maybeSingle();
+        if (error) throw error;
+        if (active) setDetail({ key: detailKey, post: data as BoardPost | null, error: "" });
+      } catch {
+        if (active) setDetail({ key: detailKey, post: null, error: "게시글을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." });
+      }
+    }
+    void loadDetail();
+    return () => { active = false; controller.abort(); };
+  }, [authReady, board, isAdmin, postId, detailKey]);
+
+  React.useEffect(() => {
+    if (!authReady || postId || query.trim() !== search) return;
     let active = true;
     const controller = new AbortController();
     async function loadPosts() {
@@ -1376,7 +1463,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
     }
     void loadPosts();
     return () => { active = false; controller.abort(); };
-  }, [authReady, board, isAdmin, page, requestKey, search]);
+  }, [authReady, board, isAdmin, page, requestKey, search, postId, query]);
 
   React.useEffect(() => {
     if (!draft) return;
@@ -1437,7 +1524,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
         throw new Error("저장 결과를 확인하지 못했습니다. 입력한 내용은 유지됩니다. 중복 저장을 피하려면 다른 탭에서 게시글 목록을 확인한 뒤 다시 시도해 주세요.");
       }
       setDraft(null); setAttachmentFile(null); setRemoveAttachment(false);
-      setSelected(null); setPage(1); setRevision(value => value + 1);
+      returnToList(); setPage(1); setRevision(value => value + 1);
       const savedMessage = editing.is_published ? "게시글을 공개 저장했습니다." : "게시글을 비공개로 저장했습니다.";
       setMessage(savedMessage);
       if (editing.attachment_path && editing.attachment_path !== attachment.attachment_path) {
@@ -1457,7 +1544,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
       const { data, error } = await supabase.from("board_posts").delete()
         .eq("id", post.id).eq("board", board).select("id").single();
       if (error || !data) throw new Error("삭제 결과를 확인하지 못했습니다. 게시글 목록을 새로 확인해 주세요.");
-      setSelected(null); setRevision(value => value + 1); setMessage("게시글을 삭제했습니다.");
+      returnToList(); setRevision(value => value + 1); setMessage("게시글을 삭제했습니다.");
       if (post.attachment_path) {
         try {
           const { error: fileError } = await supabase.storage.from(ATTACHMENT_BUCKET).remove([post.attachment_path]);
@@ -1536,13 +1623,17 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
             <BoardAttachment key={`${selected.id}:${selected.attachment_path}:${userId}`} post={selected} />
           </div>
           <div className="flex flex-wrap gap-3">
-            <button type="button" className={boardButton} disabled={busy} onClick={() => setSelected(null)}>목록으로</button>
+            <button type="button" className={boardButton} disabled={busy} onClick={() => returnToList(true)}>목록으로</button>
             {isAdmin && <>
               <button type="button" className={boardButton} disabled={busy} onClick={() => { setDraft({ ...selected }); setAttachmentFile(null); setRemoveAttachment(false); setActionError(""); setMessage(""); }}>수정</button>
               <button type="button" className={boardButton} disabled={busy} onClick={() => deletePost(selected)}>삭제</button>
             </>}
           </div>
-        </article> : <>
+        </article> : postId ? <div className="space-y-4 py-12 text-center">
+          <p role={currentDetail?.error ? "alert" : "status"}>{!authReady || !currentDetail ? "게시글을 불러오는 중입니다…" : currentDetail.error || "게시글이 없거나 열람할 수 없습니다."}</p>
+          {currentDetail?.error && <button type="button" className={boardButton} onClick={() => setRevision(value => value + 1)}>다시 시도</button>}
+          <button type="button" className={boardButton} onClick={() => returnToList(true)}>목록으로</button>
+        </div> : <>
           <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <p className="text-sm text-[#4A6787]" aria-live="polite">{currentResult ? `총 ${currentResult.total}개의 게시물` : ""}</p>
             <div className="flex w-full items-end gap-2 sm:w-auto">
@@ -1556,7 +1647,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
               setDraft({ board, title: "", date, body: "", is_published: false,
                 attachment_path: null, attachment_name: null, attachment_type: null, attachment_size: null });
               setAttachmentFile(null); setRemoveAttachment(false);
-              setSelected(null); setMessage(""); setActionError("");
+              setMessage(""); setActionError("");
             }}>글쓰기</button>}
             </div>
           </div>
@@ -1564,7 +1655,7 @@ function BoardPage({ board, ...headerProps }: Omit<HeaderProps, "showHero"> & { 
             {loading ? <p role="status" className="py-16 text-center">게시물을 불러오는 중입니다…</p>
               : currentError ? <div role="alert" className="space-y-4 py-16 text-center"><p>{currentError}</p><button type="button" className={boardButton} onClick={() => setRevision(value => value + 1)}>다시 시도</button></div>
               : currentResult?.posts.length === 0 ? <p role="status" className="py-20 text-center text-[#4A6787]">{search ? "검색 결과가 없습니다." : "등록된 게시물이 없습니다."}</p>
-              : currentResult?.posts.map(post => <button key={post.id} type="button" onClick={() => { setSelected(post); setMessage(""); }}
+              : currentResult?.posts.map(post => <button key={post.id} type="button" onClick={() => { updateView({ ...viewRef.current, postId: post.id }, "push"); setMessage(""); setActionError(""); window.scrollTo({ top: 0, behavior: "auto" }); }}
                 className="flex w-full flex-col gap-2 border-b border-[#7FA7C9]/35 px-2 py-5 text-left transition hover:bg-[#7FA7C9]/10 sm:flex-row sm:items-center sm:justify-between">
                 <span className="min-w-0 break-words font-medium">{post.title}{!post.is_published && <span className="ml-2 text-xs text-[#4A6787]">비공개</span>}</span>
                 <time dateTime={post.date} className="shrink-0 text-sm text-[#4A6787]">{post.date}</time>
@@ -1598,6 +1689,8 @@ const pageRoutes: RouteKey[] = ["about", "for-one-soul", "for-all-church", "join
 function getRouteFromHash(): RouteKey {
   if (typeof window === "undefined") return "home";
   const section = window.location.hash.slice(1);
+  const boardRoute = section.split("?", 1)[0];
+  if (boardRoute === "notices" || boardRoute === "newsletter" || boardRoute === "bulletin") return boardRoute;
   if (pageRoutes.includes(section as RouteKey)) return section as RouteKey;
   return Object.prototype.hasOwnProperty.call(sectionRoutes, section)
     ? sectionRoutes[section as Exclude<SectionKey, null>]
