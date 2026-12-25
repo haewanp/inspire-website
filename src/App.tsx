@@ -202,7 +202,7 @@ function SiteHeader({
       <div className="relative mx-auto max-w-7xl px-6 py-6 lg:px-10">
         <div className="flex items-center justify-between gap-4">
           <button type="button" onClick={() => navigateTo("home")} className="flex items-center">
-            <span className="text-xl font-semibold tracking-tight">Inspire</span>
+            <img src="/inspirelogoWhite.webp" alt="인스파이어 홈" width={987} height={347} className="h-8 w-auto lg:h-10" />
           </button>
 
           <div className="hidden items-center gap-3 lg:flex">
