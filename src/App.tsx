@@ -507,7 +507,6 @@ function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       const { error } = await supabase.auth.signOut({ scope: "local" });
       if (error) throw error;
       setUserId(null); setPassword(""); setLoginOpen(false);
-      setAuthNotice("로그아웃했습니다.");
     } catch {
       setAuthError("로그아웃하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -597,7 +596,7 @@ function SiteFooter() {
               <li><a href="#">후원 안내</a></li>
               <li>
                 <button type="button" disabled={!authReady || authBusy} onClick={() => { if (userId) void logout(); else openLogin(); }}
-                  className="min-h-11 py-2 text-left hover:underline disabled:opacity-50">
+                  className="relative block text-left after:absolute after:inset-x-0 after:-inset-y-2 disabled:opacity-50">
                   {authBusy ? "처리 중…" : userId ? "로그아웃" : "관리자 로그인"}
                 </button>
                 {authError && <p role="alert" className="mt-2 text-sm text-red-800">{authError}</p>}
