@@ -346,7 +346,7 @@ function SiteHeader({
                   <ChevronRight className="h-4 w-4" />
                 </button>
                 <a
-                  href="#"
+                  href="https://m.youtube.com/@Inspire-worship?ra=m" target="_blank" rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-full border border-white/25 px-6 py-3 text-sm font-medium text-white transition hover:bg-white/10"
                 >
                   <Play className="h-4 w-4" />
@@ -1111,8 +1111,8 @@ type PdfLoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
 type PdfRenderTask = import("pdfjs-dist").RenderTask;
 async function preparePdf(file: Blob) {
   const [pdfjs, worker] = await Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+    import("pdfjs-dist/legacy/build/pdf.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
   ]);
   const data = new Uint8Array(await file.arrayBuffer());
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
@@ -1122,6 +1122,7 @@ async function preparePdf(file: Blob) {
     standardFontDataUrl: assets + "standard_fonts/",
     wasmUrl: assets + "wasm/", iccUrl: assets + "iccs/",
     isEvalSupported: false, maxImageSize: 40_000_000,
+    isOffscreenCanvasSupported: false, isImageDecoderSupported: false,
   });
 }
 
@@ -1239,8 +1240,10 @@ function BoardPdfPreview({ file, name }: { file: Blob; name: string }) {
 
   React.useEffect(() => {
     if (!pdf || !width) return;
+    setRenderError("");
     let active = true;
     let renderTask: PdfRenderTask | undefined;
+    let buffer: HTMLCanvasElement | undefined;
     async function render() {
       try {
         const pdfPage = await pdf!.getPage(page);
@@ -1248,13 +1251,13 @@ function BoardPdfPreview({ file, name }: { file: Blob; name: string }) {
         const base = pdfPage.getViewport({ scale: 1 });
         const scale = Math.min(width, 760) / base.width * zoom / 100;
         const display = pdfPage.getViewport({ scale });
-        const density = Math.min(window.devicePixelRatio || 1, 2,
+        const density = Math.min(window.devicePixelRatio || 1, width < 600 ? 1.5 : 2,
           Math.sqrt(12_000_000 / (display.width * display.height)),
           4096 / Math.max(display.width, display.height));
         const viewport = pdfPage.getViewport({ scale: scale * density });
         // Render into an offscreen element, then copy completed pixels. Old renders
         // cannot overwrite a newer page when the reader changes page or zoom.
-        const buffer = document.createElement("canvas");
+        buffer = document.createElement("canvas");
         buffer.width = Math.max(1, Math.floor(viewport.width));
         buffer.height = Math.max(1, Math.floor(viewport.height));
         renderTask = pdfPage.render({ canvas: buffer, viewport });
@@ -1270,9 +1273,11 @@ function BoardPdfPreview({ file, name }: { file: Blob; name: string }) {
         setRendering(false);
       } catch {
         if (active) {
-          setRenderError("페이지를 표시하지 못했습니다. 원본을 다운로드해 확인해 주세요.");
+          setRenderError("미리보기를 표시하지 못했습니다. 아래 PDF 열기로 원본을 확인해 주세요.");
           setRendering(false);
         }
+      } finally {
+        if (buffer) buffer.width = buffer.height = 0;
       }
     }
     void render();
@@ -1338,7 +1343,12 @@ function BoardAttachment({ post }: { post: BoardPost }) {
         const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path!);
         if (error || !data) throw new Error("첨부파일을 불러오지 못했습니다.");
         if (!active) return;
-        if (isPdf) setPdfFile(data);
+        if (isPdf) {
+          const file = data.slice(0, data.size, "application/pdf");
+          objectUrl = URL.createObjectURL(file);
+          setPreviewUrl(objectUrl);
+          setPdfFile(file);
+        }
         else {
           objectUrl = URL.createObjectURL(data);
           setPreviewUrl(objectUrl);
@@ -1378,7 +1388,8 @@ function BoardAttachment({ post }: { post: BoardPost }) {
         : <p role="status" className="text-sm text-[#4A6787]">이미지를 불러오는 중입니다…</p>
       : isPdf ? pdfFile ? <BoardPdfPreview file={pdfFile} name={post.attachment_name || "첨부 PDF"} />
         : <p role="status" className="text-sm text-[#4A6787]">PDF를 불러오는 중입니다…</p> : null}
-    <div className="flex justify-end">
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      {isPdf && previewUrl && <a className={attachmentAction} href={previewUrl} target="_blank" rel="noopener noreferrer">PDF 열기</a>}
       <button type="button" title={post.attachment_name || "첨부파일 다운로드"} className={attachmentAction} disabled={downloading} onClick={() => void download()}>
         <Download size={15} aria-hidden="true" />{downloading ? "다운로드 중…" : isPdf ? "PDF 다운로드" : isImage ? "이미지 다운로드" : "다운로드"}
       </button>
@@ -2013,7 +2024,7 @@ function ChurchWebsite() {
               {["정기후원 신청", "후원 안내", "뉴스레터 구독", "예배/집회 안내"].map((item) => (
                 <a
                   key={item}
-                  href="#"
+                  href={item === "예배/집회 안내" ? "#seoul-tuesday-service" : "#"}
                   className="rounded-[1.5rem] border border-white/15 bg-white/10 p-6 transition hover:bg-white/15"
                 >
                   <div className="flex items-center justify-between gap-4">
