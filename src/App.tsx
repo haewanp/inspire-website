@@ -224,7 +224,7 @@ function SiteHeader({
               Contact
             </a>
             <a
-              href="#"
+              href="#support" onClick={event => { event.preventDefault(); navigateTo("join-us", "support"); }}
               className="rounded-full bg-[#F8D400] px-5 py-2.5 text-sm font-medium text-[#12304F] transition hover:-translate-y-0.5"
             >
               후원하기
@@ -409,7 +409,7 @@ function SiteHeader({
             </div>
 
             <div className="mt-8 space-y-3">
-              <a href="#" className="block w-full rounded-lg bg-[#0C63AB] px-4 py-3 text-center text-sm text-[#FFFDF6]">
+              <a href="#support" onClick={event => { event.preventDefault(); navigateTo("join-us", "support"); }} className="block w-full rounded-lg bg-[#0C63AB] px-4 py-3 text-center text-sm text-[#FFFDF6]">
                 후원하기
               </a>
               <a href="#" className="block w-full rounded-lg border border-[#7FA7C9]/35 px-4 py-3 text-center text-sm">
@@ -604,7 +604,7 @@ function SiteFooter() {
             <ul className="mt-4 space-y-3 text-[#4A6787]">
               <li><a href="#">개인정보처리방침</a></li>
               <li><a href="#">이용약관</a></li>
-              <li><a href="#">후원 안내</a></li>
+              <li><a href="#support">후원 안내</a></li>
               <li>
                 <button type="button" disabled={!authReady || authBusy} onClick={() => { if (userId) void logout(); else openLogin(); }}
                   className="relative block text-left after:absolute after:inset-x-0 after:-inset-y-2 disabled:opacity-50">
@@ -993,6 +993,64 @@ function ForAllChurchPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
   );
 }
 
+function GivingGuide() {
+  const email = "inspire3927@gmail.com";
+  const [draft, setDraft] = React.useState("");
+  const [feedback, setFeedback] = React.useState("");
+  function review(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const amount = Number(form.get("amount")).toLocaleString("ko-KR");
+    setDraft(["인스파이어 정기후원을 신청합니다.", "", "이름: " + String(form.get("donor")).trim(), "회신 이메일: " + form.get("reply"), "월 후원 희망 금액: " + amount + "원", "", "정기후원 방법을 안내해 주세요."].join("\n"));
+  }
+  async function copyDraft() {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setFeedback("신청 내용을 복사했습니다. 이메일에 붙여 넣고 보내 주세요.");
+    } catch { setFeedback("위 신청 내용을 직접 선택해 복사해 주세요."); }
+  }
+  const input = "mt-2 block w-full rounded-xl border border-[#7FA7C9]/60 bg-white px-4 py-3 text-base outline-offset-2 focus:outline-[#0C63AB]";
+  const primary = "inline-flex min-h-12 cursor-pointer items-center justify-center rounded-full bg-[#0C63AB] px-6 py-3 text-sm font-medium text-white hover:bg-[#12304F]";
+  return <>
+    <h2 className="text-3xl font-light leading-tight sm:text-4xl lg:text-5xl">한 영혼과 교회를 세우는 후원</h2>
+    <p className="mt-5 max-w-2xl leading-7 text-[#4A6787]">보내주신 후원은 말씀집회와 제자훈련, 청년 사역자와 해외 선교사를 지원하는 데 쓰입니다.</p>
+    <div className="mt-10 grid items-start gap-6 lg:grid-cols-2 lg:gap-10">
+      <form className="min-w-0 rounded-[2rem] border border-[#7FA7C9]/40 bg-white p-6 sm:p-10" onSubmit={review} onChange={() => { setDraft(""); setFeedback(""); }}>
+        <p className="text-sm uppercase tracking-[0.22em] text-[#0C63AB]">Monthly Giving</p>
+        <h3 className="mt-3 text-3xl font-light">정기후원 신청</h3>
+        <p className="mt-4 leading-7 text-[#4A6787]">신청 내용을 이메일로 보내주시면 후원 방법을 안내해 드립니다. 자동이체는 등록되지 않습니다.</p>
+        <div className="my-7 space-y-5 text-sm">
+          <label className="block">이름<input className={input} name="donor" autoComplete="name" required maxLength={60} pattern={".*\\S.*"} /></label>
+          <label className="block">회신 이메일<input className={input} type="email" name="reply" autoComplete="email" required maxLength={254} /></label>
+          <label className="block">월 후원 희망 금액 (원)<input className={input} name="amount" type="number" inputMode="numeric" min="1" max="999999999999" step="1" required placeholder="예시 10000" /></label>
+        </div>
+        {!draft ? <button className={primary} type="submit">신청 내용 확인 <ChevronRight className="ml-2 h-4 w-4" /></button> :
+          <div aria-live="polite">
+            <p className="whitespace-pre-wrap break-words rounded-xl bg-[#F1F6FA] p-4 text-sm leading-6">{draft}</p>
+            <p className="my-4 text-sm leading-6">아직 전송되지 않았습니다. 메일 앱에서 보내기를 눌러 주세요. 앱이 열리지 않으면 신청 내용을 복사해 {email}으로 보내 주세요.</p>
+            <div className="flex flex-wrap gap-3">
+              <a className={primary} href={"mailto:" + email + "?subject=" + encodeURIComponent("인스파이어 정기후원 신청") + "&body=" + encodeURIComponent(draft)}>메일 앱에서 작성</a>
+              <button type="button" className="cursor-pointer px-2 py-3 text-sm text-[#0C63AB] underline" onClick={copyDraft}>신청 내용 복사</button>
+            </div>
+            <p className="text-sm">{feedback}</p>
+          </div>}
+      </form>
+      <div className="min-w-0 rounded-[2rem] bg-[#F7F4D6] p-6 sm:p-10">
+        <p className="text-sm uppercase tracking-[0.22em] text-[#0C63AB]">One-time Giving</p>
+        <h3 className="mt-3 text-3xl font-light">일시후원</h3>
+        <p className="mt-4 leading-7 text-[#4A6787]">원하시는 때에 자유로운 금액으로 한 번 후원하실 수 있습니다.</p>
+        <div className="my-7 rounded-2xl bg-white/75 p-6">
+          <p className="text-sm font-medium text-[#904517]">샘플 계좌 · 송금 불가</p>
+          <p className="my-3 text-3xl tracking-wide">00000</p>
+          <p className="text-sm leading-6 text-[#4A6787]">실제 후원 계좌는 이메일로 문의해 주세요.</p>
+        </div>
+        <a className="inline-flex items-center gap-2 text-[#0C63AB] hover:underline" href={"mailto:" + email + "?subject=" + encodeURIComponent("일시후원 계좌 문의")}><Mail size={18} />후원 계좌 문의</a>
+        <p className="mt-2 text-sm text-[#4A6787]">{email}</p>
+      </div>
+    </div>
+  </>;
+}
+
 function JoinUsPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
   const { activeSection, scrollToSection, registerRef } = useSectionNavigation("support");
 
@@ -1021,50 +1079,7 @@ function JoinUsPage({ ...headerProps }: Omit<HeaderProps, "showHero">) {
         />
 
         <section ref={registerRef("support")} id="support" className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16 lg:px-16 lg:py-24">
-          <div className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
-            <div className="max-w-lg">
-              <p className="text-sm uppercase tracking-[0.25em] text-[#0C63AB]">Support</p>
-              <h2 className="mt-5 text-3xl font-light leading-tight sm:text-4xl lg:text-5xl">한 영혼과 교회를 세우는 후원</h2>
-              <p className="mt-6 text-base leading-relaxed text-[#4A6787] lg:text-lg">
-                후원은 인스파이어의 예배, 제자훈련, 교회 지원 사역이 지속되도록 돕는 가장 실제적인 동참입니다.
-                정기후원과 일시후원을 통해 사역의 필요를 함께 감당할 수 있습니다.
-              </p>
-            </div>
-
-            <div className="rounded-[2rem] bg-[#F7F4D6] p-8 shadow-sm lg:p-10">
-              <p className="text-sm uppercase tracking-[0.25em] text-[#0C63AB]">Giving Guide</p>
-              <h3 className="mt-4 text-3xl font-light">후원 안내</h3>
-              <div className="mt-8 space-y-5 text-[#4A6787]">
-                <div>
-                  <p className="text-sm font-medium text-[#12304F]">정기후원</p>
-                  <p className="mt-2 leading-7">매월 정해진 금액으로 사역을 지속적으로 지원합니다.</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-[#12304F]">일시후원</p>
-                  <p className="mt-2 leading-7">특정 필요와 프로젝트를 위해 자유롭게 후원할 수 있습니다.</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-[#12304F]">계좌 안내</p>
-                  <p className="mt-2 leading-7">실제 운영 시 이곳에 은행명, 계좌번호, 예금주 정보를 넣으면 됩니다.</p>
-                </div>
-              </div>
-              <div className="mt-8 flex flex-wrap gap-4">
-                <a
-                  href="#"
-                  className="inline-flex items-center gap-2 rounded-full bg-[#0C63AB] px-6 py-3 text-sm font-medium text-[#FFFDF6] transition hover:-translate-y-0.5"
-                >
-                  정기후원 신청
-                  <ChevronRight className="h-4 w-4" />
-                </a>
-                <a
-                  href="#"
-                  className="inline-flex items-center gap-2 rounded-full border border-[#7FA7C9]/35 px-6 py-3 text-sm font-medium text-[#12304F] transition hover:bg-white/70"
-                >
-                  일시후원 안내
-                </a>
-              </div>
-            </div>
-          </div>
+          <GivingGuide />
         </section>
       </main>
 
@@ -2016,7 +2031,7 @@ function ChurchWebsite() {
                 함께 세워갈 수 있습니다.
               </h3>
               <p className="mt-6 max-w-xl text-lg leading-8 text-white/75">
-                후원, 협력 문의, 뉴스레터 구독 등 참여 동선을 따로 모아두면 실제 전환율이 올라갑니다.
+                정기후원과 일시후원으로 인스파이어의 사역에 함께해 주세요.
               </p>
             </div>
 
@@ -2024,7 +2039,7 @@ function ChurchWebsite() {
               {["정기후원 신청", "후원 안내", "뉴스레터 구독", "예배/집회 안내"].map((item) => (
                 <a
                   key={item}
-                  href={item === "예배/집회 안내" ? "#seoul-tuesday-service" : "#"}
+                  href={item === "예배/집회 안내" ? "#seoul-tuesday-service" : item.includes("후원") ? "#support" : "#"}
                   className="rounded-[1.5rem] border border-white/15 bg-white/10 p-6 transition hover:bg-white/15"
                 >
                   <div className="flex items-center justify-between gap-4">
