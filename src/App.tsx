@@ -126,7 +126,7 @@ const ministries: MinistryItem[] = [
   },
 ];
 
-type StoryItem = Pick<BoardPost, "id" | "board" | "title" | "date" | "attachment_type">;
+type StoryItem = Pick<BoardPost, "id" | "board" | "title" | "date" | "attachment_type" | "attachment_path">;
 const storyCovers: Record<BoardKey, string[]> = {
   "notices": [
     "https://images.unsplash.com/photo-1519491050282-cf00c82424b4?auto=format&fit=crop&w=900&q=80",
@@ -154,7 +154,7 @@ function useLatestStories(enabled: boolean) {
     const boards = Object.keys(boardTitles) as BoardKey[];
     Promise.allSettled(boards.map(async board => {
       const { data, error } = await supabase.from("board_posts")
-        .select("id, board, title, date, attachment_type")
+        .select("id, board, title, date, attachment_type, attachment_path")
         .eq("board", board).eq("is_published", true)
         .order("date", { ascending: false }).order("id", { ascending: false })
         .limit(2).abortSignal(controller.signal);
@@ -326,7 +326,7 @@ function SiteHeader({
           <section className="py-14 lg:py-20">
             <div className="max-w-6xl">
               <p className="text-sm uppercase tracking-[0.35em] text-white/65">We Are Inspire</p>
-              <h1 className="mt-5 max-w-4xl text-4xl font-light leading-tight md:text-6xl lg:text-7xl">
+              <h1 className="mt-5 max-w-4xl text-4xl font-light leading-tight md:text-6xl lg:max-w-none lg:whitespace-nowrap lg:text-[min(5.8vw,4.5rem)] lg:leading-tight">
                 Inspire a Soul with the Word
                 <br />
                 Inspire all Church with a Soul
@@ -568,7 +568,7 @@ function SiteFooter() {
       <div className="mx-auto grid max-w-7xl gap-10 px-6 py-12 lg:grid-cols-[1fr_1fr] lg:px-10">
         <div>
           <p className="text-xs uppercase tracking-[0.35em] text-[#5E7C9D]">Inspire Ministry</p>
-          <h4 className="mt-4 text-2xl font-light">Inspire a Soul with the Word Inspire all Church with a Soul</h4>
+          <h4 className="mt-4 text-2xl font-light">Inspire a Soul with the Word <br className="hidden lg:block" />Inspire all Church with a Soul</h4>
           <p className="mt-4 max-w-xl leading-7 text-[#4A6787]">
             인스파이어(inspire)는 하나님의 말씀을 통해 한 영혼을 일깨우고(inspire), 그를 통해 모든 교회를 격려하여(inspire) 건강하게 세우는 말씀사역단체입니다.
           </p>
@@ -1109,6 +1109,87 @@ async function inspectAttachment(file: File): Promise<{ mime: string; extension:
 type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
 type PdfLoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
 type PdfRenderTask = import("pdfjs-dist").RenderTask;
+async function preparePdf(file: Blob) {
+  const [pdfjs, worker] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  const data = new Uint8Array(await file.arrayBuffer());
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  const assets = new URL(import.meta.env.BASE_URL + "pdfjs/", window.location.origin).href;
+  return () => pdfjs.getDocument({
+    data, cMapUrl: assets + "cmaps/", cMapPacked: true,
+    standardFontDataUrl: assets + "standard_fonts/",
+    wasmUrl: assets + "wasm/", iccUrl: assets + "iccs/",
+    isEvalSupported: false, maxImageSize: 40_000_000,
+  });
+}
+
+function StoryCover({ post }: { post: StoryItem & { image: string } }) {
+  const ref = React.useRef<HTMLImageElement>(null);
+  const [preview, setPreview] = React.useState("");
+  const path = post.attachment_path;
+  const pdf = post.attachment_type === "application/pdf";
+  const image = post.attachment_type?.startsWith("image/");
+  React.useEffect(() => {
+    if (!path || (!pdf && !image) || !ref.current) return;
+    let active = true;
+    let url = "";
+    let task: PdfLoadingTask | undefined;
+    let render: PdfRenderTask | undefined;
+    async function load() {
+      const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(path!);
+      if (!active || error || !data) return;
+      if (pdf) {
+        const open = await preparePdf(data);
+        if (!active) return;
+        task = open();
+        const doc = await task.promise;
+        if (!active) return;
+        const page = await doc.getPage(1);
+        if (!active) return;
+        const size = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(600 / size.width, 1200 / size.height) });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        render = page.render({ canvas, viewport });
+        await render.promise;
+        if (active) setPreview(canvas.toDataURL("image/jpeg", 0.88));
+      } else {
+        url = URL.createObjectURL(data);
+        setPreview(url);
+      }
+    }
+    function release() {
+      if (task) void task.destroy().catch(() => {});
+      task = undefined;
+    }
+    function start() { void load().catch(() => {}).finally(release); }
+    let observer: IntersectionObserver | undefined;
+    if (typeof IntersectionObserver === "undefined") start();
+    else {
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer?.disconnect();
+          start();
+        }
+      }, { rootMargin: "500px" });
+      observer.observe(ref.current);
+    }
+    return () => {
+      active = false;
+      observer?.disconnect();
+      render?.cancel();
+      release();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path, pdf, image]);
+  return <img ref={ref} src={preview || post.image} alt="" loading="lazy"
+    onError={() => { if (preview) setPreview(""); }}
+    className={"h-48 w-full shrink-0 bg-white object-cover" + (pdf && preview ? " object-top" : "")} />;
+}
+
 
 const attachmentAction = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-[#4A6787] transition hover:bg-[#7FA7C9]/10 hover:text-[#0C63AB] focus-visible:outline-2 focus-visible:outline-[#0C63AB] disabled:opacity-40";
 
@@ -1130,20 +1211,9 @@ function BoardPdfPreview({ file, name }: { file: Blob; name: string }) {
     let loadingTask: PdfLoadingTask | undefined;
     async function load() {
       try {
-        const [pdfjs, worker] = await Promise.all([
-          import("pdfjs-dist"),
-          import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-        ]);
-        const data = new Uint8Array(await file.arrayBuffer());
+        const open = await preparePdf(file);
         if (!active) return;
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-        const assets = new URL(import.meta.env.BASE_URL + "pdfjs/", window.location.origin).href;
-        loadingTask = pdfjs.getDocument({
-          data, cMapUrl: assets + "cmaps/", cMapPacked: true,
-          standardFontDataUrl: assets + "standard_fonts/",
-          wasmUrl: assets + "wasm/", iccUrl: assets + "iccs/",
-          isEvalSupported: false, maxImageSize: 40_000_000,
-        });
+        loadingTask = open();
         const document = await loadingTask.promise;
         if (active) setPdf(document);
       } catch {
@@ -1907,7 +1977,7 @@ function ChurchWebsite() {
                   }}
                   className="group flex w-[82vw] max-w-[280px] shrink-0 snap-start flex-col overflow-hidden rounded-[2rem] border border-[#7FA7C9]/35 bg-[#FFFDF6] transition hover:-translate-y-1 hover:shadow-sm"
                 >
-                  <img src={post.image} alt="" loading="lazy" className="h-48 w-full object-cover" />
+                  <StoryCover key={post.attachment_path ?? post.id} post={post} />
                   <div className="flex flex-1 flex-col p-6">
                     <p className="text-sm text-[#0C63AB]">{boardTitles[post.board]}</p>
                     <h4 className="mt-3 mb-5 line-clamp-3 break-words text-lg font-light leading-snug">{post.title}</h4>
