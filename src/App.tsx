@@ -1040,8 +1040,8 @@ function GivingGuide() {
         <h3 className="mt-3 text-3xl font-light">일시후원</h3>
         <p className="mt-4 leading-7 text-[#4A6787]">원하시는 때에 자유로운 금액으로 한 번 후원하실 수 있습니다.</p>
         <div className="my-7 rounded-2xl bg-white/75 p-6">
-          <p className="text-sm font-medium text-[#904517]">샘플 계좌 · 송금 불가</p>
-          <p className="my-3 text-3xl tracking-wide">00000</p>
+          <p className="text-base font-medium sm:text-xl">신한 XXX-XXX-XXXXXX</p>
+          <p className="mt-1 mb-3 text-sm text-[#4A6787]">(예금주: 김세형)</p>
           <p className="text-sm leading-6 text-[#4A6787]">실제 후원 계좌는 이메일로 문의해 주세요.</p>
         </div>
         <a className="inline-flex items-center gap-2 text-[#0C63AB] hover:underline" href={"mailto:" + email + "?subject=" + encodeURIComponent("일시후원 계좌 문의")}><Mail size={18} />후원 계좌 문의</a>
